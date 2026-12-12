@@ -29,6 +29,21 @@ jobs:
           if not token or not chat_id:
               sys.exit("Required repository secrets are missing; no message was sent.")
 
+          base_url = "https://api.telegram.org/bot%s/" % token
+          try:
+              with urllib.request.urlopen(base_url + "getMe", timeout=20) as response:
+                  identity = json.loads(response.read().decode("utf-8"))
+          except urllib.error.HTTPError as exc:
+              sys.exit("Telegram getMe returned HTTP %s; token was not printed." % exc.code)
+          except Exception:
+              sys.exit("Telegram getMe request failed; token was not printed.")
+          if not identity.get("ok"):
+              sys.exit("Telegram could not authenticate this bot token.")
+          bot_username = identity.get("result", {}).get("username")
+          if not bot_username:
+              sys.exit("Telegram authenticated the token but returned no bot username.")
+          print("Configured Telegram bot: @%s" % bot_username)
+
           url = "https://api.telegram.org/bot%s/sendMessage" % token
           body = urllib.parse.urlencode({
               "chat_id": chat_id,
