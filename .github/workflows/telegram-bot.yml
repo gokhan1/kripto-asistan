@@ -5,6 +5,7 @@ on:
 
 permissions:
   contents: read
+  actions: write
 
 concurrency:
   group: kripto-asistan-telegram-bot
@@ -23,7 +24,15 @@ jobs:
         uses: actions/setup-python@v5
         with:
           python-version: "3.12"
+      - name: Restore per-chat language preferences
+        uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}/telegram-language-state.sqlite3
+          key: telegram-language-state-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: |
+            telegram-language-state-
       - name: Listen and reply to Telegram messages
         env:
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          BOT_STATE_PATH: ${{ runner.temp }}/telegram-language-state.sqlite3
         run: python backend/app/telegram_bot.py

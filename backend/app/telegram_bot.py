@@ -1,12 +1,15 @@
-"""Minimal Telegram long-polling responder for the Kripto Asistanı MVP.
+"""Telegram long-polling responder for the Kripto Asistanı MVP.
 
-This process only answers basic informational commands. It does not trade,
-connect to an exchange, or provide market signals.
+This process only answers informational commands. It does not trade, connect
+to an exchange, or provide market signals.
 """
 from __future__ import annotations
 
+import hashlib
+import hmac
 import json
 import os
+import sqlite3
 import sys
 import time
 import urllib.error
@@ -15,7 +18,98 @@ import urllib.request
 from typing import Any
 
 TOKEN = os.environ.get("TELEGRAM_BOT_TOKEN", "").strip()
+STATE_PATH = os.environ.get("BOT_STATE_PATH", "/tmp/kripto-asistani-telegram-state.sqlite3")
 API_TIMEOUT_SECONDS = 40
+
+LANGUAGES = {
+    "tr": "Türkçe",
+    "en": "English",
+    "es": "Español",
+    "de": "Deutsch",
+    "ru": "Русский",
+    "ar": "العربية",
+}
+
+TEXT = {
+    "tr": {
+        "help": "Kripto Asistanı başlangıç botu çalışıyor.\n\nKomutlar:\n/start — Başlangıç\n/help — Yardım\n/language — Dil seç\n/status — Bot ve özellik durumu\n/profit — Kâr verisi durumu\n/stop — İşlem motoru durumu\n/cancel_open_order — Açık emir durumu\n\nNot: Piyasa analizi, sinyal üretimi ve Bitget işlemleri henüz bu sürümde etkin değil.",
+        "choose_language": "Bu sohbet için dili seçin:",
+        "language_saved": "Dil {language} olarak ayarlandı. Bu sohbetteki bot yanıtları seçilen dilde devam edecek.",
+        "unknown_language": "Bu dil desteklenmiyor. Desteklenen diller: Türkçe, English, Español, Deutsch, Русский, العربية. /language yazıp listeden seçin.",
+        "status": "Telegram dinleyicisi aktif ve mesajlara yanıt veriyor.\nBorsa bağlantısı: yok.\nCanlı işlem: kapalı; bu bot emir göndermez.\nPiyasa analizi ve haber taraması: henüz etkin değil.\n\nKomutlar için /help yazın.",
+        "profit": "Henüz işlem kaydı veya kâr/zarar hesaplayıcısı bağlı değil; bu nedenle kâr verisi bulunmuyor.",
+        "stop": "Aktif bir işlem motoru veya canlı emir bulunmuyor. Gerçek işlemler bu sürümde kapalıdır.",
+        "cancel": "Borsaya bağlı açık emir bulunmuyor; bu bot şu anda emir gönderemez veya iptal edemez.",
+        "unknown_command": "Bu komut henüz desteklenmiyor. Kullanılabilir komutlar için /help yazın.",
+        "generic": "Mesajınızı aldım. Bu ilk sürüm yalnızca temel Telegram komutlarını yanıtlıyor; piyasa analizi ve sohbet özellikleri henüz etkin değil. Komutlar için /help yazın.",
+        "callback_ack": "Dil güncellendi",
+    },
+    "en": {
+        "help": "The Kripto Asistanı starter bot is running.\n\nCommands:\n/start — Start\n/help — Help\n/language — Choose language\n/status — Bot and feature status\n/profit — Profit data status\n/stop — Trading engine status\n/cancel_open_order — Open order status\n\nNote: Market analysis, signals, and Bitget trading are not enabled in this version.",
+        "choose_language": "Choose the language for this chat:",
+        "language_saved": "Language set to {language}. Bot replies in this chat will continue in the selected language.",
+        "unknown_language": "That language is not supported. Available: Türkçe, English, Español, Deutsch, Русский, العربية. Send /language and choose from the list.",
+        "status": "Telegram listener is active and replying.\nExchange connection: none.\nLive trading: off; this bot does not place orders.\nMarket analysis and news monitoring: not enabled yet.\n\nSend /help for commands.",
+        "profit": "No trade ledger or profit/loss calculator is connected yet, so profit data is unavailable.",
+        "stop": "There is no active trading engine or live order. Real trading is disabled in this version.",
+        "cancel": "No exchange order is connected; this bot cannot place or cancel orders at this time.",
+        "unknown_command": "That command is not supported yet. Send /help for available commands.",
+        "generic": "I received your message. This first version only replies to basic Telegram commands; market analysis and open-ended chat are not enabled yet. Send /help for commands.",
+        "callback_ack": "Language updated",
+    },
+    "es": {
+        "help": "El bot inicial de Kripto Asistanı está funcionando.\n\nComandos:\n/start — Inicio\n/help — Ayuda\n/language — Elegir idioma\n/status — Estado del bot y funciones\n/profit — Estado de los datos de ganancias\n/stop — Estado del motor de operaciones\n/cancel_open_order — Estado de órdenes abiertas\n\nNota: El análisis de mercado, las señales y las operaciones en Bitget aún no están habilitados.",
+        "choose_language": "Elige el idioma de este chat:",
+        "language_saved": "Idioma configurado en {language}. Las respuestas del bot en este chat continuarán en el idioma seleccionado.",
+        "unknown_language": "Ese idioma no está disponible. Opciones: Türkçe, English, Español, Deutsch, Русский, العربية. Envía /language y elige de la lista.",
+        "status": "El listener de Telegram está activo y responde.\nConexión con exchange: ninguna.\nOperaciones reales: desactivadas; este bot no envía órdenes.\nAnálisis de mercado y noticias: aún no habilitados.\n\nEnvía /help para ver los comandos.",
+        "profit": "Aún no hay un registro de operaciones ni una calculadora de pérdidas y ganancias conectados; no hay datos de beneficio.",
+        "stop": "No hay ningún motor de operaciones activo ni órdenes reales. Las operaciones reales están desactivadas en esta versión.",
+        "cancel": "No hay órdenes conectadas a un exchange; este bot no puede enviar ni cancelar órdenes por ahora.",
+        "unknown_command": "Ese comando aún no está disponible. Envía /help para ver los comandos.",
+        "generic": "He recibido tu mensaje. Esta primera versión solo responde a comandos básicos de Telegram; el análisis de mercado y el chat abierto aún no están habilitados. Envía /help para ver los comandos.",
+        "callback_ack": "Idioma actualizado",
+    },
+    "de": {
+        "help": "Der Kripto-Asistanı-Basisbot läuft.\n\nBefehle:\n/start — Start\n/help — Hilfe\n/language — Sprache wählen\n/status — Bot- und Funktionsstatus\n/profit — Status der Gewinndaten\n/stop — Status der Handelsfunktion\n/cancel_open_order — Status offener Orders\n\nHinweis: Marktanalyse, Signale und Bitget-Handel sind in dieser Version noch nicht aktiviert.",
+        "choose_language": "Wähle die Sprache für diesen Chat:",
+        "language_saved": "Sprache auf {language} eingestellt. Bot-Antworten in diesem Chat werden in der gewählten Sprache fortgesetzt.",
+        "unknown_language": "Diese Sprache wird nicht unterstützt. Verfügbar: Türkçe, English, Español, Deutsch, Русский, العربية. Sende /language und wähle aus der Liste.",
+        "status": "Der Telegram-Listener ist aktiv und antwortet.\nBörsenverbindung: keine.\nLive-Handel: deaktiviert; dieser Bot sendet keine Orders.\nMarktanalyse und Nachrichtenüberwachung: noch nicht aktiviert.\n\nSende /help für Befehle.",
+        "profit": "Es ist noch kein Handelsbuch und kein Gewinn-/Verlustrechner verbunden; daher sind keine Gewinndaten verfügbar.",
+        "stop": "Es gibt keine aktive Handelsfunktion und keine Live-Order. Echter Handel ist in dieser Version deaktiviert.",
+        "cancel": "Es ist keine Börsenorder verbunden; dieser Bot kann derzeit keine Orders senden oder stornieren.",
+        "unknown_command": "Dieser Befehl wird noch nicht unterstützt. Sende /help für verfügbare Befehle.",
+        "generic": "Ich habe deine Nachricht erhalten. Diese erste Version beantwortet nur grundlegende Telegram-Befehle; Marktanalyse und freier Chat sind noch nicht aktiviert. Sende /help für Befehle.",
+        "callback_ack": "Sprache aktualisiert",
+    },
+    "ru": {
+        "help": "Стартовый бот Kripto Asistanı работает.\n\nКоманды:\n/start — Начало\n/help — Помощь\n/language — Выбрать язык\n/status — Состояние бота и функций\n/profit — Данные о прибыли\n/stop — Состояние торгового движка\n/cancel_open_order — Состояние открытых ордеров\n\nПримечание: анализ рынка, сигналы и торговля на Bitget в этой версии пока не включены.",
+        "choose_language": "Выберите язык для этого чата:",
+        "language_saved": "Язык установлен: {language}. Ответы бота в этом чате будут продолжаться на выбранном языке.",
+        "unknown_language": "Этот язык не поддерживается. Доступны: Türkçe, English, Español, Deutsch, Русский, العربية. Отправьте /language и выберите язык из списка.",
+        "status": "Слушатель Telegram активен и отвечает.\nПодключение к бирже: нет.\nРеальная торговля: выключена; бот не отправляет ордера.\nАнализ рынка и мониторинг новостей: пока не включены.\n\nОтправьте /help для списка команд.",
+        "profit": "Журнал сделок и калькулятор прибыли/убытка пока не подключены; данных о прибыли нет.",
+        "stop": "Активного торгового движка или реальных ордеров нет. Реальная торговля в этой версии отключена.",
+        "cancel": "Ордера на бирже не подключены; сейчас бот не может размещать или отменять ордера.",
+        "unknown_command": "Эта команда пока не поддерживается. Отправьте /help для списка доступных команд.",
+        "generic": "Я получил ваше сообщение. Эта первая версия отвечает только на базовые команды Telegram; анализ рынка и свободный чат пока не включены. Отправьте /help для списка команд.",
+        "callback_ack": "Язык обновлён",
+    },
+    "ar": {
+        "help": "بوت Kripto Asistanı الأولي يعمل.\n\nالأوامر:\n/start — بدء\n/help — المساعدة\n/language — اختيار اللغة\n/status — حالة البوت والميزات\n/profit — حالة بيانات الأرباح\n/stop — حالة محرك التداول\n/cancel_open_order — حالة الأوامر المفتوحة\n\nملاحظة: تحليل السوق والإشارات والتداول عبر Bitget غير مفعّلة في هذا الإصدار بعد.",
+        "choose_language": "اختر لغة هذه المحادثة:",
+        "language_saved": "تم ضبط اللغة على {language}. ستستمر ردود البوت في هذه المحادثة باللغة المحددة.",
+        "unknown_language": "هذه اللغة غير مدعومة. اللغات المتاحة: Türkçe, English, Español, Deutsch, Русский, العربية. أرسل /language واختر من القائمة.",
+        "status": "مستمع Telegram نشط ويرد على الرسائل.\nالاتصال بالبورصة: غير متصل.\nالتداول الحقيقي: متوقف؛ هذا البوت لا يرسل أوامر.\nتحليل السوق ومتابعة الأخبار: غير مفعّلين بعد.\n\nأرسل /help لعرض الأوامر.",
+        "profit": "لم يتم ربط سجل تداول أو حاسبة ربح/خسارة بعد؛ لذلك لا تتوفر بيانات الأرباح.",
+        "stop": "لا يوجد محرك تداول نشط أو أوامر حقيقية. التداول الحقيقي معطّل في هذا الإصدار.",
+        "cancel": "لا توجد أوامر مرتبطة ببورصة؛ لا يستطيع هذا البوت حالياً إرسال الأوامر أو إلغاءها.",
+        "unknown_command": "هذا الأمر غير مدعوم بعد. أرسل /help لعرض الأوامر المتاحة.",
+        "generic": "وصلتني رسالتك. هذا الإصدار الأول يجيب فقط عن أوامر Telegram الأساسية؛ تحليل السوق والمحادثة المفتوحة غير مفعّلين بعد. أرسل /help لعرض الأوامر.",
+        "callback_ack": "تم تحديث اللغة",
+    },
+}
 
 
 class TelegramAPIError(RuntimeError):
@@ -56,50 +150,118 @@ def api_call(method: str, data: dict[str, Any] | None = None) -> dict[str, Any]:
     return result
 
 
-def help_text() -> str:
-    return (
-        "Kripto Asistanı başlangıç botu çalışıyor.\n\n"
-        "Komutlar:\n"
-        "/start — Başlangıç\n"
-        "/help — Yardım\n"
-        "/status — Bot ve özellik durumu\n"
-        "/profit — Kâr verisi durumu\n"
-        "/stop — İşlem motoru durumu\n"
-        "/cancel_open_order — Açık emir durumu\n\n"
-        "Not: Piyasa analizi, sinyal üretimi ve Bitget işlemleri henüz bu sürümde etkin değil."
-    )
-
-
-def response_for(text: str) -> str:
-    raw = text.strip()
-    first = raw.split(maxsplit=1)[0] if raw else ""
-    command = first.split("@", maxsplit=1)[0].lower()
-
-    if command in ("/start", "/help"):
-        return help_text()
-    if command == "/status":
-        return (
-            "Telegram dinleyicisi aktif ve mesajlara yanıt veriyor.\n"
-            "Borsa bağlantısı: yok.\n"
-            "Canlı işlem: kapalı; bu bot emir göndermez.\n"
-            "Piyasa analizi ve haber taraması: henüz etkin değil.\n\n"
-            "Komutlar için /help yazın."
+def init_state() -> None:
+    parent = os.path.dirname(STATE_PATH)
+    if parent:
+        os.makedirs(parent, exist_ok=True)
+    with sqlite3.connect(STATE_PATH) as db:
+        db.execute(
+            "CREATE TABLE IF NOT EXISTS chat_language (chat_key TEXT PRIMARY KEY, language TEXT NOT NULL)"
         )
+
+
+def _chat_key(chat_id: str | int) -> str:
+    # The cache stores only an HMAC digest, not the Telegram chat ID itself.
+    return hmac.new(TOKEN.encode("utf-8"), str(chat_id).encode("utf-8"), hashlib.sha256).hexdigest()
+
+
+def get_language(chat_id: str | int, telegram_language_code: str | None = None) -> str:
+    key = _chat_key(chat_id)
+    with sqlite3.connect(STATE_PATH) as db:
+        row = db.execute("SELECT language FROM chat_language WHERE chat_key = ?", (key,)).fetchone()
+    if row and row[0] in LANGUAGES:
+        return row[0]
+    locale = (telegram_language_code or "").split("-", maxsplit=1)[0].lower()
+    return locale if locale in LANGUAGES else "tr"
+
+
+def set_language(chat_id: str | int, language: str) -> None:
+    if language not in LANGUAGES:
+        raise ValueError("Unsupported language")
+    key = _chat_key(chat_id)
+    with sqlite3.connect(STATE_PATH) as db:
+        db.execute(
+            "INSERT INTO chat_language(chat_key, language) VALUES (?, ?) "
+            "ON CONFLICT(chat_key) DO UPDATE SET language=excluded.language",
+            (key, language),
+        )
+
+
+def language_keyboard() -> str:
+    names = list(LANGUAGES.items())
+    rows = []
+    for index in range(0, len(names), 2):
+        row = [
+            {"text": name, "callback_data": f"lang:{code}"}
+            for code, name in names[index:index + 2]
+        ]
+        rows.append(row)
+    return json.dumps({"inline_keyboard": rows}, ensure_ascii=False)
+
+
+def send_message(chat_id: str | int, text: str, reply_markup: str | None = None) -> None:
+    data: dict[str, Any] = {"chat_id": str(chat_id), "text": text}
+    if reply_markup:
+        data["reply_markup"] = reply_markup
+    api_call("sendMessage", data)
+
+
+def _command_and_args(text: str) -> tuple[str, list[str]]:
+    parts = text.strip().split()
+    if not parts:
+        return "", []
+    command = parts[0].split("@", maxsplit=1)[0].lower()
+    return command, parts[1:]
+
+
+def response_for(text: str, language: str) -> str:
+    phrases = TEXT.get(language, TEXT["tr"])
+    command, _ = _command_and_args(text)
+    if command in ("/start", "/help"):
+        return phrases["help"]
+    if command == "/status":
+        return phrases["status"]
     if command == "/profit":
-        return "Henüz işlem kaydı veya kâr/zarar hesaplayıcısı bağlı değil; bu nedenle kâr verisi bulunmuyor."
+        return phrases["profit"]
     if command == "/stop":
-        return "Aktif bir işlem motoru veya canlı emir bulunmuyor. Gerçek işlemler bu sürümde kapalıdır."
+        return phrases["stop"]
     if command == "/cancel_open_order":
-        return "Borsaya bağlı açık emir bulunmuyor; bu bot şu anda emir gönderemez veya iptal edemez."
+        return phrases["cancel"]
     if command.startswith("/"):
-        return "Bu komut henüz desteklenmiyor. Kullanılabilir komutlar için /help yazın."
-    return (
-        "Mesajınızı aldım. Bu ilk sürüm yalnızca temel Telegram komutlarını yanıtlıyor; "
-        "piyasa analizi ve sohbet özellikleri henüz etkin değil. Komutlar için /help yazın."
-    )
+        return phrases["unknown_command"]
+    return phrases["generic"]
 
 
-def process_update(update: dict[str, Any], bot_username: str) -> None:
+def process_update(update: dict[str, Any]) -> None:
+    callback = update.get("callback_query")
+    if callback:
+        callback_id = callback.get("id")
+        data = callback.get("data", "")
+        message = callback.get("message") or {}
+        chat = message.get("chat") or {}
+        chat_id = chat.get("id")
+        if isinstance(data, str) and data.startswith("lang:") and chat_id is not None:
+            language = data.split(":", maxsplit=1)[1]
+            if language in LANGUAGES:
+                set_language(chat_id, language)
+                phrases = TEXT[language]
+                if callback_id:
+                    try:
+                        api_call("answerCallbackQuery", {
+                            "callback_query_id": callback_id,
+                            "text": phrases["callback_ack"],
+                        })
+                    except (TelegramAPIError, ConnectionError):
+                        pass
+                send_message(chat_id, phrases["language_saved"].format(language=LANGUAGES[language]))
+                return
+        if callback_id:
+            try:
+                api_call("answerCallbackQuery", {"callback_query_id": callback_id})
+            except (TelegramAPIError, ConnectionError):
+                pass
+        return
+
     message = update.get("message") or update.get("edited_message")
     if not message:
         return
@@ -109,8 +271,24 @@ def process_update(update: dict[str, Any], bot_username: str) -> None:
     if chat_id is None or not isinstance(text, str):
         return
 
-    reply = response_for(text)
-    api_call("sendMessage", {"chat_id": str(chat_id), "text": reply})
+    from_user = message.get("from") or {}
+    language = get_language(chat_id, from_user.get("language_code"))
+    command, args = _command_and_args(text)
+
+    if command == "/language":
+        if args:
+            requested = args[0].split("-", maxsplit=1)[0].lower()
+            if requested in LANGUAGES:
+                set_language(chat_id, requested)
+                language = requested
+                send_message(chat_id, TEXT[language]["language_saved"].format(language=LANGUAGES[language]))
+            else:
+                send_message(chat_id, TEXT[language]["unknown_language"])
+        else:
+            send_message(chat_id, TEXT[language]["choose_language"], language_keyboard())
+        return
+
+    send_message(chat_id, response_for(text, language))
 
 
 def main() -> int:
@@ -119,6 +297,7 @@ def main() -> int:
         return 1
 
     try:
+        init_state()
         me = api_call("getMe").get("result", {})
         bot_username = me.get("username")
         if not bot_username:
@@ -131,12 +310,13 @@ def main() -> int:
             return 1
 
         commands = [
-            {"command": "start", "description": "Botu başlat ve bilgi al"},
-            {"command": "help", "description": "Komutları ve kapsamı göster"},
-            {"command": "status", "description": "Botun çalışma durumunu göster"},
-            {"command": "profit", "description": "Kâr verisi durumunu göster"},
-            {"command": "stop", "description": "İşlem motoru durumunu göster"},
-            {"command": "cancel_open_order", "description": "Açık emir durumunu göster"},
+            {"command": "start", "description": "Başlangıç ve komutlar"},
+            {"command": "help", "description": "Yardım ve kapsam"},
+            {"command": "language", "description": "Yanıt dilini seç"},
+            {"command": "status", "description": "Bot ve özellik durumu"},
+            {"command": "profit", "description": "Kâr verisi durumu"},
+            {"command": "stop", "description": "İşlem motoru durumu"},
+            {"command": "cancel_open_order", "description": "Açık emir durumu"},
         ]
         try:
             api_call("setMyCommands", {"commands": json.dumps(commands, ensure_ascii=False)})
@@ -148,7 +328,7 @@ def main() -> int:
         backoff = 2
 
         while True:
-            params: dict[str, Any] = {"timeout": 30, "allowed_updates": json.dumps(["message"])}
+            params: dict[str, Any] = {"timeout": 30, "allowed_updates": json.dumps(["message", "callback_query"])}
             if offset is not None:
                 params["offset"] = offset
             try:
@@ -156,7 +336,7 @@ def main() -> int:
                 backoff = 2
                 for update in updates:
                     try:
-                        process_update(update, bot_username)
+                        process_update(update)
                     except (TelegramAPIError, ConnectionError) as exc:
                         # Do not log update/chat IDs or any credentials.
                         print(f"Reply failed ({type(exc).__name__}); will retry pending update.", file=sys.stderr, flush=True)
