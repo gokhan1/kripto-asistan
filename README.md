@@ -21,7 +21,7 @@ Türkçe kripto piyasası tarama, analiz ve olay takibi ürünü. Amaç; teknik 
 
 ## Mevcut durum
 
-Bu ilk temel sürümde FastAPI sağlık kontrolü bulunur. Sinyal üretimi, haber/olay sağlayıcıları, kullanıcı hesabı, abonelik ve borsada emir gönderme henüz uygulanmamıştır. `web/` klasörü şimdilik arayüz geliştirme alanıdır.
+FastAPI sağlık kontrolüne ek olarak `backend/app/telegram_bot.py` temel Telegram long-polling dinleyicisi `/start`, `/help`, `/status`, `/profit`, `/stop` ve `/cancel_open_order` komutlarına yanıt verir. Bu bot henüz borsaya bağlı değildir; emir vermez, kâr hesaplamaz, piyasa analizi veya haber takibi yapmaz. `.github/workflows/telegram-bot.yml` dinleyiciyi GitHub Actions'ta manuel başlatır; bir çalışma en fazla 360 dakika sürer ve 7/24 barındırma sağlamaz. `web/` klasörü şimdilik arayüz geliştirme alanıdır.
 
 ## Yerelde çalıştırma
 
@@ -51,7 +51,7 @@ python -m pytest
 2. Teknik analiz motoru ile veri kalitesi ve gecikme kontrollerini eklemek.
 3. Haber/olay kaynaklarını lisans ve kaynak gösterimi gözeterek bağlamak.
 4. Sinyal açıklamaları, geçmiş performans ölçümü ve paper trading eklemek.
-5. Telegram bildirimleri ve kullanıcı hesabı/abonelik katmanını tasarlamak.
+5. Sürekli çalışan barındırma, Telegram bildirimleri ve kullanıcı hesabı/abonelik katmanını tasarlamak.
 6. Bitget hesap bağlantısını önce salt-okunur yapmak; canlı işlem seçeneğini ayrı denetim ve açık onaydan önce kapalı tutmak.
 
 ## Uyarı
