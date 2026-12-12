@@ -1,0 +1,49 @@
+name: Telegram connection test
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  send-test-message:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Send a test message using repository secrets
+        env:
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+        run: |
+          python - <<'PY'
+          import json
+          import os
+          import sys
+          import urllib.error
+          import urllib.parse
+          import urllib.request
+
+          token = os.environ.get("TELEGRAM_BOT_TOKEN", "").strip()
+          chat_id = os.environ.get("TELEGRAM_CHAT_ID", "").strip()
+          if not token or not chat_id:
+              sys.exit("Required repository secrets are missing; no message was sent.")
+
+          url = "https://api.telegram.org/bot%s/sendMessage" % token
+          body = urllib.parse.urlencode({
+              "chat_id": chat_id,
+              "text": "Kripto Asistanı Telegram bağlantı testi başarılı.",
+          }).encode()
+          request = urllib.request.Request(url, data=body, method="POST")
+          try:
+              with urllib.request.urlopen(request, timeout=20) as response:
+                  result = json.loads(response.read().decode("utf-8"))
+          except urllib.error.HTTPError as exc:
+              sys.exit("Telegram API returned HTTP %s; token/chat settings were not printed." % exc.code)
+          except Exception:
+              sys.exit("Telegram API request failed; sensitive values were not printed.")
+
+          if not result.get("ok"):
+              sys.exit("Telegram rejected the test message; response details were not printed.")
+          print("Telegram test message sent.")
+          PY
