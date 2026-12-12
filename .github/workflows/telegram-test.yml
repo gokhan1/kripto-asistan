@@ -39,7 +39,17 @@ jobs:
               with urllib.request.urlopen(request, timeout=20) as response:
                   result = json.loads(response.read().decode("utf-8"))
           except urllib.error.HTTPError as exc:
-              sys.exit("Telegram API returned HTTP %s; token/chat settings were not printed." % exc.code)
+              try:
+                  error = json.loads(exc.read().decode("utf-8", "replace"))
+                  description = str(error.get("description", ""))
+              except Exception:
+                  description = ""
+              for secret in (token, chat_id):
+                  if secret:
+                      description = description.replace(secret, "[REDACTED]")
+              description = description.replace("\r", " ").replace("\n", " ")[:160]
+              detail = (": " + description) if description else ""
+              sys.exit("Telegram API returned HTTP %s%s; secret values were redacted." % (exc.code, detail))
           except Exception:
               sys.exit("Telegram API request failed; sensitive values were not printed.")
 
