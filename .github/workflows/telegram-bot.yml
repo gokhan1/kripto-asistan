@@ -2,6 +2,9 @@ name: Run Telegram bot
 
 on:
   workflow_dispatch:
+  schedule:
+    - cron: '55 4,10,16,22 * * *'
+      timezone: Europe/Istanbul
 
 permissions:
   contents: read

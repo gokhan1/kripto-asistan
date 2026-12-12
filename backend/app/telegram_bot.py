@@ -9,9 +9,12 @@ import hashlib
 import hmac
 import json
 import os
+import re
 import sqlite3
 import sys
 import time
+from datetime import datetime, timezone
+from decimal import Decimal, InvalidOperation
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -111,6 +114,75 @@ TEXT = {
     },
 }
 
+DATA_TEXT = {
+    "tr": {
+        "commands": "/price [coin] — Bitget Spot fiyatı\n/market — BTC, ETH ve SOL özeti",
+        "price_usage": "Kullanım: /price BTC veya /price BTCUSDT. Varsayılan parite BTCUSDT.",
+        "price_not_found": "{symbol} için Bitget Spot paritesi bulunamadı.",
+        "price_unavailable": "Bitget Spot fiyat verisine şu anda ulaşılamıyor.",
+        "price_result": "Bitget Spot | {symbol}\nSon fiyat: {last}\n24s değişim: {change}\n24s yüksek/düşük: {high} / {low}\n24s hacim (USDT): {volume}\nVeri zamanı: {time} UTC",
+        "market_header": "Bitget Spot canlı piyasa özeti\nVeri zamanı: {time} UTC\n{lines}",
+        "market_line": "{symbol}: {last} ({change} / 24s)",
+        "market_unavailable": "Bitget Spot piyasa verisi şu anda alınamıyor.",
+        "prices_available": "Canlı Spot fiyatı için /price veya /market kullanın.",
+    },
+    "en": {
+        "commands": "/price [coin] — Bitget Spot price\n/market — BTC, ETH, and SOL snapshot",
+        "price_usage": "Usage: /price BTC or /price BTCUSDT. Default pair: BTCUSDT.",
+        "price_not_found": "No Bitget Spot pair was found for {symbol}.",
+        "price_unavailable": "Bitget Spot price data is temporarily unavailable.",
+        "price_result": "Bitget Spot | {symbol}\nLast price: {last}\n24h change: {change}\n24h high/low: {high} / {low}\n24h volume (USDT): {volume}\nData time: {time} UTC",
+        "market_header": "Bitget Spot live market snapshot\nData time: {time} UTC\n{lines}",
+        "market_line": "{symbol}: {last} ({change} / 24h)",
+        "market_unavailable": "Bitget Spot market data is temporarily unavailable.",
+        "prices_available": "Use /price or /market for live Spot prices.",
+    },
+    "es": {
+        "commands": "/price [coin] — Precio Spot de Bitget\n/market — Resumen de BTC, ETH y SOL",
+        "price_usage": "Uso: /price BTC o /price BTCUSDT. Par predeterminado: BTCUSDT.",
+        "price_not_found": "No se encontró un par Spot de Bitget para {symbol}.",
+        "price_unavailable": "Los datos de precios Spot de Bitget no están disponibles temporalmente.",
+        "price_result": "Bitget Spot | {symbol}\nÚltimo precio: {last}\nCambio 24 h: {change}\nMáximo/mínimo 24 h: {high} / {low}\nVolumen 24 h (USDT): {volume}\nHora de datos: {time} UTC",
+        "market_header": "Resumen del mercado Spot de Bitget\nHora de datos: {time} UTC\n{lines}",
+        "market_line": "{symbol}: {last} ({change} / 24 h)",
+        "market_unavailable": "Los datos del mercado Spot de Bitget no están disponibles temporalmente.",
+        "prices_available": "Usa /price o /market para consultar precios Spot en vivo.",
+    },
+    "de": {
+        "commands": "/price [coin] — Bitget-Spotkurs\n/market — Übersicht für BTC, ETH und SOL",
+        "price_usage": "Verwendung: /price BTC oder /price BTCUSDT. Standardpaar: BTCUSDT.",
+        "price_not_found": "Für {symbol} wurde kein Bitget-Spotpaar gefunden.",
+        "price_unavailable": "Bitget-Spotkursdaten sind momentan nicht verfügbar.",
+        "price_result": "Bitget Spot | {symbol}\nLetzter Preis: {last}\nÄnderung 24 Std.: {change}\nHoch/Tief 24 Std.: {high} / {low}\nVolumen 24 Std. (USDT): {volume}\nDatenzeit: {time} UTC",
+        "market_header": "Bitget Spot Marktübersicht\nDatenzeit: {time} UTC\n{lines}",
+        "market_line": "{symbol}: {last} ({change} / 24 Std.)",
+        "market_unavailable": "Bitget-Spotmarktdaten sind momentan nicht verfügbar.",
+        "prices_available": "Nutze /price oder /market für aktuelle Spotkurse.",
+    },
+    "ru": {
+        "commands": "/price [coin] — цена Bitget Spot\n/market — сводка BTC, ETH и SOL",
+        "price_usage": "Формат: /price BTC или /price BTCUSDT. Пара по умолчанию: BTCUSDT.",
+        "price_not_found": "Пара Bitget Spot для {symbol} не найдена.",
+        "price_unavailable": "Данные о цене Bitget Spot временно недоступны.",
+        "price_result": "Bitget Spot | {symbol}\nПоследняя цена: {last}\nИзменение за 24 ч: {change}\nМаксимум/минимум за 24 ч: {high} / {low}\nОбъём за 24 ч (USDT): {volume}\nВремя данных: {time} UTC",
+        "market_header": "Сводка рынка Bitget Spot\nВремя данных: {time} UTC\n{lines}",
+        "market_line": "{symbol}: {last} ({change} / 24 ч)",
+        "market_unavailable": "Данные рынка Bitget Spot временно недоступны.",
+        "prices_available": "Используйте /price или /market для текущих цен Spot.",
+    },
+    "ar": {
+        "commands": "/price [coin] — سعر Bitget Spot\n/market — ملخص BTC وETH وSOL",
+        "price_usage": "الاستخدام: /price BTC أو /price BTCUSDT. الزوج الافتراضي: BTCUSDT.",
+        "price_not_found": "لم يتم العثور على زوج Bitget Spot لـ {symbol}.",
+        "price_unavailable": "بيانات أسعار Bitget Spot غير متاحة مؤقتاً.",
+        "price_result": "Bitget Spot | {symbol}\nآخر سعر: {last}\nالتغير خلال 24 ساعة: {change}\nالأعلى/الأدنى خلال 24 ساعة: {high} / {low}\nحجم 24 ساعة (USDT): {volume}\nوقت البيانات: {time} UTC",
+        "market_header": "ملخص سوق Bitget Spot المباشر\nوقت البيانات: {time} UTC\n{lines}",
+        "market_line": "{symbol}: {last} ({change} / 24 ساعة)",
+        "market_unavailable": "بيانات سوق Bitget Spot غير متاحة مؤقتاً.",
+        "prices_available": "استخدم /price أو /market لعرض أسعار Spot المباشرة.",
+    },
+}
+
 
 class TelegramAPIError(RuntimeError):
     def __init__(self, status: int | None, description: str):
@@ -148,6 +220,102 @@ def api_call(method: str, data: dict[str, Any] | None = None) -> dict[str, Any]:
     if not result.get("ok"):
         raise TelegramAPIError(None, "Telegram returned an unsuccessful response")
     return result
+
+
+def bitget_tickers(symbol: str | None = None) -> list[dict[str, Any]]:
+    """Read public Bitget Spot tickers; this endpoint does not require keys."""
+    query = urllib.parse.urlencode({"symbol": symbol} if symbol else {})
+    url = "https://api.bitget.com/api/v2/spot/market/tickers"
+    if query:
+        url += "?" + query
+    request = urllib.request.Request(
+        url,
+        headers={"Accept": "application/json", "User-Agent": "KriptoAsistani/0.1"},
+    )
+    with urllib.request.urlopen(request, timeout=12) as response:
+        payload = json.loads(response.read().decode("utf-8"))
+    if str(payload.get("code")) != "00000":
+        raise ValueError("Bitget did not return market data")
+    return payload.get("data") or []
+
+
+def normalize_symbol(value: str) -> str | None:
+    symbol = value.strip().upper()
+    if not re.fullmatch(r"[A-Z0-9]{2,20}", symbol):
+        return None
+    if not symbol.endswith(("USDT", "USDC", "BTC", "ETH", "EUR")):
+        symbol += "USDT"
+    return symbol
+
+
+def format_number(value: Any, language: str, places: int = 8) -> str:
+    try:
+        number = Decimal(str(value))
+        if not number.is_finite():
+            return "—"
+        rendered = f"{number:,.{places}f}".rstrip("0").rstrip(".")
+    except (InvalidOperation, ValueError, TypeError):
+        return "—"
+    if language in {"tr", "de", "es", "ru"}:
+        rendered = rendered.replace(",", "\0").replace(".", ",").replace("\0", ".")
+    return rendered
+
+
+def format_change(value: Any, language: str) -> str:
+    try:
+        change = Decimal(str(value)) * Decimal(100)
+        if not change.is_finite():
+            return "—"
+        rendered = f"{change:+.2f}"
+    except (InvalidOperation, ValueError, TypeError):
+        return "—"
+    if language in {"tr", "de", "es", "ru"}:
+        rendered = rendered.replace(".", ",")
+    return rendered + "%"
+
+
+def format_data_time(timestamp: Any) -> str:
+    try:
+        moment = datetime.fromtimestamp(int(timestamp) / 1000, tz=timezone.utc)
+        return moment.strftime("%Y-%m-%d %H:%M:%S")
+    except (ValueError, TypeError, OSError, OverflowError):
+        return "—"
+
+
+def render_price(ticker: dict[str, Any], language: str) -> str:
+    phrases = DATA_TEXT.get(language, DATA_TEXT["tr"])
+    return phrases["price_result"].format(
+        symbol=ticker.get("symbol", "—"),
+        last=format_number(ticker.get("lastPr"), language),
+        change=format_change(ticker.get("change24h"), language),
+        high=format_number(ticker.get("high24h"), language),
+        low=format_number(ticker.get("low24h"), language),
+        volume=format_number(ticker.get("usdtVolume"), language, 2),
+        time=format_data_time(ticker.get("ts")),
+    )
+
+
+def render_market_snapshot(tickers: list[dict[str, Any]], language: str) -> str:
+    phrases = DATA_TEXT.get(language, DATA_TEXT["tr"])
+    requested = ("BTCUSDT", "ETHUSDT", "SOLUSDT")
+    found = {ticker.get("symbol"): ticker for ticker in tickers if ticker.get("symbol") in requested}
+    if not found:
+        return phrases["market_unavailable"]
+
+    lines = [
+        phrases["market_line"].format(
+            symbol=symbol,
+            last=format_number(found[symbol].get("lastPr"), language),
+            change=format_change(found[symbol].get("change24h"), language),
+        )
+        for symbol in requested
+        if symbol in found
+    ]
+    timestamp = max((int(found[symbol].get("ts", 0)) for symbol in found), default=0)
+    return phrases["market_header"].format(
+        time=format_data_time(timestamp),
+        lines="\n".join(lines),
+    )
 
 
 def init_state() -> None:
@@ -216,11 +384,12 @@ def _command_and_args(text: str) -> tuple[str, list[str]]:
 
 def response_for(text: str, language: str) -> str:
     phrases = TEXT.get(language, TEXT["tr"])
+    data_phrases = DATA_TEXT.get(language, DATA_TEXT["tr"])
     command, _ = _command_and_args(text)
     if command in ("/start", "/help"):
-        return phrases["help"]
+        return phrases["help"] + "\n\n" + data_phrases["commands"]
     if command == "/status":
-        return phrases["status"]
+        return phrases["status"] + "\n" + data_phrases["prices_available"]
     if command == "/profit":
         return phrases["profit"]
     if command == "/stop":
@@ -288,6 +457,37 @@ def process_update(update: dict[str, Any]) -> None:
             send_message(chat_id, TEXT[language]["choose_language"], language_keyboard())
         return
 
+    if command == "/price":
+        phrases = DATA_TEXT[language]
+        if len(args) > 1:
+            send_message(chat_id, phrases["price_usage"])
+            return
+        symbol = normalize_symbol(args[0] if args else "BTCUSDT")
+        if not symbol:
+            send_message(chat_id, phrases["price_usage"])
+            return
+        try:
+            tickers = bitget_tickers(symbol)
+        except (urllib.error.URLError, TimeoutError, ConnectionError, ValueError, OSError, json.JSONDecodeError):
+            send_message(chat_id, phrases["price_unavailable"])
+            return
+        ticker = next((item for item in tickers if item.get("symbol") == symbol), None)
+        if ticker is None:
+            send_message(chat_id, phrases["price_not_found"].format(symbol=symbol))
+        else:
+            send_message(chat_id, render_price(ticker, language))
+        return
+
+    if command == "/market":
+        phrases = DATA_TEXT[language]
+        try:
+            tickers = bitget_tickers()
+        except (urllib.error.URLError, TimeoutError, ConnectionError, ValueError, OSError, json.JSONDecodeError):
+            send_message(chat_id, phrases["market_unavailable"])
+            return
+        send_message(chat_id, render_market_snapshot(tickers, language))
+        return
+
     send_message(chat_id, response_for(text, language))
 
 
@@ -313,6 +513,8 @@ def main() -> int:
             {"command": "start", "description": "Başlangıç ve komutlar"},
             {"command": "help", "description": "Yardım ve kapsam"},
             {"command": "language", "description": "Yanıt dilini seç"},
+            {"command": "price", "description": "Bitget Spot fiyatını göster"},
+            {"command": "market", "description": "BTC, ETH ve SOL piyasa özeti"},
             {"command": "status", "description": "Bot ve özellik durumu"},
             {"command": "profit", "description": "Kâr verisi durumu"},
             {"command": "stop", "description": "İşlem motoru durumu"},
