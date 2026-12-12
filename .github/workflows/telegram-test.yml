@@ -11,7 +11,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
-      - name: Send a test message using repository secrets
+      - name: Diagnose and send a test message using repository secrets
         env:
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
@@ -30,9 +30,15 @@ jobs:
               sys.exit("Required repository secrets are missing; no message was sent.")
 
           base_url = "https://api.telegram.org/bot%s/" % token
+
+          def telegram_get(method, params=None):
+              query = urllib.parse.urlencode(params or {})
+              url = base_url + method + ("?" + query if query else "")
+              with urllib.request.urlopen(url, timeout=20) as response:
+                  return json.loads(response.read().decode("utf-8"))
+
           try:
-              with urllib.request.urlopen(base_url + "getMe", timeout=20) as response:
-                  identity = json.loads(response.read().decode("utf-8"))
+              identity = telegram_get("getMe")
           except urllib.error.HTTPError as exc:
               sys.exit("Telegram getMe returned HTTP %s; token was not printed." % exc.code)
           except Exception:
@@ -44,7 +50,45 @@ jobs:
               sys.exit("Telegram authenticated the token but returned no bot username.")
           print("Configured Telegram bot: @%s" % bot_username)
 
-          url = "https://api.telegram.org/bot%s/sendMessage" % token
+          try:
+              webhook = telegram_get("getWebhookInfo")
+              if not webhook.get("ok"):
+                  print("Webhook status could not be confirmed; webhook URL was not printed.")
+              elif webhook.get("result", {}).get("url"):
+                  print("Webhook configured: yes; pending updates were not inspected.")
+              else:
+                  print("Webhook configured: no.")
+                  try:
+                      updates = telegram_get("getUpdates", {"limit": "100", "timeout": "0"})
+                      if not updates.get("ok"):
+                          print("Pending Telegram updates could not be inspected.")
+                      else:
+                          known_chats = {}
+                          for update in updates.get("result", []):
+                              for key in ("message", "edited_message", "channel_post", "edited_channel_post"):
+                                  item = update.get(key) or {}
+                                  chat = item.get("chat") or {}
+                                  if chat.get("id") is not None:
+                                      known_chats[str(chat["id"])] = chat.get("type", "unknown")
+                          print("Pending updates with chat details: %s." % len(known_chats))
+                          if chat_id in known_chats:
+                              print("Configured chat matches a pending update (type: %s)." % known_chats[chat_id])
+                          elif known_chats:
+                              types = ", ".join(sorted(set(known_chats.values())))
+                              print("Configured chat does not match the currently pending updates; chat types seen: %s." % types)
+                          else:
+                              print("No pending message updates with chat details were available; another poller or an earlier update offset may have consumed them.")
+                  except urllib.error.HTTPError as exc:
+                      if exc.code == 409:
+                          print("getUpdates is unavailable because another polling process may be active; no IDs were printed.")
+                      else:
+                          print("getUpdates returned HTTP %s; response details were not printed." % exc.code)
+                  except Exception:
+                      print("Pending updates could not be inspected; no secret values were printed.")
+          except Exception:
+              print("Webhook status could not be inspected; no webhook URL was printed.")
+
+          url = base_url + "sendMessage"
           body = urllib.parse.urlencode({
               "chat_id": chat_id,
               "text": "Kripto Asistanı Telegram bağlantı testi başarılı.",
