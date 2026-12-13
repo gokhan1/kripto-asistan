@@ -25,7 +25,7 @@ try:
 except ImportError:  # Supports direct execution by the GitHub Actions workflow.
     import market_intelligence
 
-fetch_bitget_candles = market_intelligence.fetch_bitget_candles
+fetch_market_candles = market_intelligence.fetch_market_candles
 analyze_candles = market_intelligence.analyze_candles
 render_signal = market_intelligence.render_signal
 fetch_airdrop_articles = market_intelligence.fetch_airdrop_articles
@@ -52,7 +52,7 @@ TEXT = {
         "choose_language": "Bu sohbet için dili seçin:",
         "language_saved": "Dil {language} olarak ayarlandı. Bu sohbetteki bot yanıtları seçilen dilde devam edecek.",
         "unknown_language": "Bu dil desteklenmiyor. Desteklenen diller: Türkçe, English, Español, Deutsch, Русский, العربية. /language yazıp listeden seçin.",
-        "status": "Telegram dinleyicisi aktif ve mesajlara yanıt veriyor.\nBorsa hesap bağlantısı: yok.\nCanlı işlem: kapalı; bu bot emir göndermez.\nTeknik sinyaller ve kaynak bağlantılı airdrop haberleri komutla kullanılabilir.\n\nKomutlar için /help yazın.",
+        "status": "Telegram dinleyicisi aktif ve mesajlara yanıt veriyor.\nBorsa hesap bağlantısı: yok.\nCanlı işlem: kapalı; bu bot emir göndermez.\nBitget/MEXC Spot sinyalleri ve son 90 günün airdrop haberleri komutla kullanılabilir.\n\nKomutlar için /help yazın.",
         "profit": "Henüz işlem kaydı veya kâr/zarar hesaplayıcısı bağlı değil; bu nedenle kâr verisi bulunmuyor.",
         "stop": "Aktif bir işlem motoru veya canlı emir bulunmuyor. Gerçek işlemler bu sürümde kapalıdır.",
         "cancel": "Borsaya bağlı açık emir bulunmuyor; bu bot şu anda emir gönderemez veya iptal edemez.",
@@ -65,7 +65,7 @@ TEXT = {
         "choose_language": "Choose the language for this chat:",
         "language_saved": "Language set to {language}. Bot replies in this chat will continue in the selected language.",
         "unknown_language": "That language is not supported. Available: Türkçe, English, Español, Deutsch, Русский, العربية. Send /language and choose from the list.",
-        "status": "Telegram listener is active and replying.\nExchange account connection: none.\nLive trading: off; this bot does not place orders.\nTechnical signals and source-linked airdrop headlines are available on demand.\n\nSend /help for commands.",
+        "status": "Telegram listener is active and replying.\nExchange account connection: none.\nLive trading: off; this bot does not place orders.\nBitget/MEXC Spot signals and airdrop news from the last 90 days are available on demand.\n\nSend /help for commands.",
         "profit": "No trade ledger or profit/loss calculator is connected yet, so profit data is unavailable.",
         "stop": "There is no active trading engine or live order. Real trading is disabled in this version.",
         "cancel": "No exchange order is connected; this bot cannot place or cancel orders at this time.",
@@ -78,7 +78,7 @@ TEXT = {
         "choose_language": "Elige el idioma de este chat:",
         "language_saved": "Idioma configurado en {language}. Las respuestas del bot en este chat continuarán en el idioma seleccionado.",
         "unknown_language": "Ese idioma no está disponible. Opciones: Türkçe, English, Español, Deutsch, Русский, العربية. Envía /language y elige de la lista.",
-        "status": "El listener de Telegram está activo y responde.\nConexión de cuenta de exchange: ninguna.\nOperaciones reales: desactivadas; este bot no envía órdenes.\nHay señales técnicas y titulares de airdrops con fuentes disponibles bajo demanda.\n\nEnvía /help para ver los comandos.",
+        "status": "El listener de Telegram está activo y responde.\nConexión de cuenta de exchange: ninguna.\nOperaciones reales: desactivadas; este bot no envía órdenes.\nHay señales Spot de Bitget/MEXC y noticias de airdrops de los últimos 90 días disponibles bajo demanda.\n\nEnvía /help para ver los comandos.",
         "profit": "Aún no hay un registro de operaciones ni una calculadora de pérdidas y ganancias conectados; no hay datos de beneficio.",
         "stop": "No hay ningún motor de operaciones activo ni órdenes reales. Las operaciones reales están desactivadas en esta versión.",
         "cancel": "No hay órdenes conectadas a un exchange; este bot no puede enviar ni cancelar órdenes por ahora.",
@@ -91,7 +91,7 @@ TEXT = {
         "choose_language": "Wähle die Sprache für diesen Chat:",
         "language_saved": "Sprache auf {language} eingestellt. Bot-Antworten in diesem Chat werden in der gewählten Sprache fortgesetzt.",
         "unknown_language": "Diese Sprache wird nicht unterstützt. Verfügbar: Türkçe, English, Español, Deutsch, Русский, العربية. Sende /language und wähle aus der Liste.",
-        "status": "Der Telegram-Listener ist aktiv und antwortet.\nBörsenkonto nicht verbunden.\nLive-Handel: deaktiviert; dieser Bot sendet keine Orders.\nTechnische Signale und verlinkte Airdrop-Schlagzeilen sind auf Anfrage verfügbar.\n\nSende /help für Befehle.",
+        "status": "Der Telegram-Listener ist aktiv und antwortet.\nBörsenkonto nicht verbunden.\nLive-Handel: deaktiviert; dieser Bot sendet keine Orders.\nBitget/MEXC-Spot-Signale und Airdrop-Nachrichten der letzten 90 Tage sind auf Anfrage verfügbar.\n\nSende /help für Befehle.",
         "profit": "Es ist noch kein Handelsbuch und kein Gewinn-/Verlustrechner verbunden; daher sind keine Gewinndaten verfügbar.",
         "stop": "Es gibt keine aktive Handelsfunktion und keine Live-Order. Echter Handel ist in dieser Version deaktiviert.",
         "cancel": "Es ist keine Börsenorder verbunden; dieser Bot kann derzeit keine Orders senden oder stornieren.",
@@ -104,7 +104,7 @@ TEXT = {
         "choose_language": "Выберите язык для этого чата:",
         "language_saved": "Язык установлен: {language}. Ответы бота в этом чате будут продолжаться на выбранном языке.",
         "unknown_language": "Этот язык не поддерживается. Доступны: Türkçe, English, Español, Deutsch, Русский, العربية. Отправьте /language и выберите язык из списка.",
-        "status": "Слушатель Telegram активен и отвечает.\nАккаунт биржи не подключён.\nРеальная торговля выключена; бот не отправляет ордера.\nТехнические сигналы и новости об airdrop со ссылками доступны по запросу.\n\nОтправьте /help для списка команд.",
+        "status": "Слушатель Telegram активен и отвечает.\nАккаунт биржи не подключён.\nРеальная торговля выключена; бот не отправляет ордера.\nSpot-сигналы Bitget/MEXC и новости об airdrop за последние 90 дней доступны по запросу.\n\nОтправьте /help для списка команд.",
         "profit": "Журнал сделок и калькулятор прибыли/убытка пока не подключены; данных о прибыли нет.",
         "stop": "Активного торгового движка или реальных ордеров нет. Реальная торговля в этой версии отключена.",
         "cancel": "Ордера на бирже не подключены; сейчас бот не может размещать или отменять ордера.",
@@ -117,7 +117,7 @@ TEXT = {
         "choose_language": "اختر لغة هذه المحادثة:",
         "language_saved": "تم ضبط اللغة على {language}. ستستمر ردود البوت في هذه المحادثة باللغة المحددة.",
         "unknown_language": "هذه اللغة غير مدعومة. اللغات المتاحة: Türkçe, English, Español, Deutsch, Русский, العربية. أرسل /language واختر من القائمة.",
-        "status": "مستمع Telegram نشط ويرد على الرسائل.\nحساب البورصة غير متصل.\nالتداول الحقيقي متوقف؛ هذا البوت لا يرسل أوامر.\nالإشارات الفنية وعناوين أخبار الإسقاطات مع مصادر متاحة عند الطلب.\n\nأرسل /help لعرض الأوامر.",
+        "status": "مستمع Telegram نشط ويرد على الرسائل.\nحساب البورصة غير متصل.\nالتداول الحقيقي متوقف؛ هذا البوت لا يرسل أوامر.\nإشارات Bitget/MEXC Spot وأخبار الإسقاطات لآخر 90 يوماً متاحة عند الطلب.\n\nأرسل /help لعرض الأوامر.",
         "profit": "لم يتم ربط سجل تداول أو حاسبة ربح/خسارة بعد؛ لذلك لا تتوفر بيانات الأرباح.",
         "stop": "لا يوجد محرك تداول نشط أو أوامر حقيقية. التداول الحقيقي معطّل في هذا الإصدار.",
         "cancel": "لا توجد أوامر مرتبطة ببورصة؛ لا يستطيع هذا البوت حالياً إرسال الأوامر أو إلغاءها.",
@@ -129,9 +129,9 @@ TEXT = {
 
 DATA_TEXT = {
     "tr": {
-        "commands": "/price [coin] — Bitget Spot fiyatı\n/market — BTC, ETH ve SOL özeti\n/signal [coin] — 1 saatlik teknik sinyal\n/airdrops — Airdrop ile ilgili son haberler",
-        "signal_usage": "Kullanım: /signal BTC veya /signal BTCUSDT. Varsayılan: BTCUSDT.",
-        "airdrops_usage": "Kullanım: /airdrops (ek parametre gerekmez).",
+        "commands": "/price [coin] — Bitget Spot fiyatı\n/market — BTC, ETH ve SOL özeti\n/signal [bitget|mexc] [coin] — iki borsada 1 saatlik sinyal\n/airdrops — son 90 günün airdrop haberleri ve katılım keşif bağlantısı",
+        "signal_usage": "Kullanım: /signal BTC (Bitget + MEXC), /signal bitget BTC veya /signal mexc BTC. Varsayılan parite: BTCUSDT.",
+        "airdrops_usage": "Kullanım: /airdrops. Son 90 gün içindeki haberler ve açıkça etiketlenmiş keşif bağlantısı gösterilir.",
         "price_usage": "Kullanım: /price BTC veya /price BTCUSDT. Varsayılan parite BTCUSDT.",
         "price_not_found": "{symbol} için Bitget Spot paritesi bulunamadı.",
         "price_unavailable": "Bitget Spot fiyat verisine şu anda ulaşılamıyor.",
@@ -139,12 +139,12 @@ DATA_TEXT = {
         "market_header": "Bitget Spot canlı piyasa özeti\nVeri zamanı: {time} UTC\n{lines}",
         "market_line": "{symbol}: {last} ({change} / 24s)",
         "market_unavailable": "Bitget Spot piyasa verisi şu anda alınamıyor.",
-        "prices_available": "Fiyat: /price veya /market. Teknik sinyal: /signal. Airdrop haberleri: /airdrops.",
+        "prices_available": "Fiyat: /price veya /market. Teknik sinyal: /signal [bitget|mexc] [coin]. Airdrop haberleri: /airdrops (90 gün).",
     },
     "en": {
-        "commands": "/price [coin] — Bitget Spot price\n/market — BTC, ETH, and SOL snapshot\n/signal [coin] — 1-hour technical signal\n/airdrops — Latest airdrop-related news",
-        "signal_usage": "Usage: /signal BTC or /signal BTCUSDT. Default: BTCUSDT.",
-        "airdrops_usage": "Usage: /airdrops (no arguments needed).",
+        "commands": "/price [coin] — Bitget Spot price\n/market — BTC, ETH, and SOL snapshot\n/signal [bitget|mexc] [coin] — 1-hour signal on both venues\n/airdrops — 90-day airdrop news and a discovery link",
+        "signal_usage": "Usage: /signal BTC (Bitget + MEXC), /signal bitget BTC, or /signal mexc BTC. Default pair: BTCUSDT.",
+        "airdrops_usage": "Usage: /airdrops. Shows news from the last 90 days and a clearly labeled discovery link.",
         "price_usage": "Usage: /price BTC or /price BTCUSDT. Default pair: BTCUSDT.",
         "price_not_found": "No Bitget Spot pair was found for {symbol}.",
         "price_unavailable": "Bitget Spot price data is temporarily unavailable.",
@@ -152,12 +152,12 @@ DATA_TEXT = {
         "market_header": "Bitget Spot live market snapshot\nData time: {time} UTC\n{lines}",
         "market_line": "{symbol}: {last} ({change} / 24h)",
         "market_unavailable": "Bitget Spot market data is temporarily unavailable.",
-        "prices_available": "Prices: /price or /market. Technical signal: /signal. Airdrop news: /airdrops.",
+        "prices_available": "Prices: /price or /market. Technical signal: /signal [bitget|mexc] [coin]. Airdrop news: /airdrops (90 days).",
     },
     "es": {
-        "commands": "/price [coin] — Precio Spot de Bitget\n/market — Resumen de BTC, ETH y SOL\n/signal [coin] — Señal técnica de 1 hora\n/airdrops — Noticias recientes de airdrops",
-        "signal_usage": "Uso: /signal BTC o /signal BTCUSDT. Predeterminado: BTCUSDT.",
-        "airdrops_usage": "Uso: /airdrops (sin argumentos).",
+        "commands": "/price [coin] — Precio Spot de Bitget\n/market — Resumen de BTC, ETH y SOL\n/signal [bitget|mexc] [coin] — señal de 1 h en ambos exchanges\n/airdrops — noticias de 90 días y enlace de descubrimiento",
+        "signal_usage": "Uso: /signal BTC (Bitget + MEXC), /signal bitget BTC o /signal mexc BTC. Par predeterminado: BTCUSDT.",
+        "airdrops_usage": "Uso: /airdrops. Muestra noticias de los últimos 90 días y un enlace de descubrimiento claramente etiquetado.",
         "price_usage": "Uso: /price BTC o /price BTCUSDT. Par predeterminado: BTCUSDT.",
         "price_not_found": "No se encontró un par Spot de Bitget para {symbol}.",
         "price_unavailable": "Los datos de precios Spot de Bitget no están disponibles temporalmente.",
@@ -165,12 +165,12 @@ DATA_TEXT = {
         "market_header": "Resumen del mercado Spot de Bitget\nHora de datos: {time} UTC\n{lines}",
         "market_line": "{symbol}: {last} ({change} / 24 h)",
         "market_unavailable": "Los datos del mercado Spot de Bitget no están disponibles temporalmente.",
-        "prices_available": "Precios: /price o /market. Señal técnica: /signal. Noticias de airdrops: /airdrops.",
+        "prices_available": "Precios: /price o /market. Señal técnica: /signal [bitget|mexc] [coin]. Noticias de airdrops: /airdrops (90 días).",
     },
     "de": {
-        "commands": "/price [coin] — Bitget-Spotkurs\n/market — Übersicht für BTC, ETH und SOL\n/signal [coin] — Technisches 1-Stunden-Signal\n/airdrops — Aktuelle Airdrop-Nachrichten",
-        "signal_usage": "Verwendung: /signal BTC oder /signal BTCUSDT. Standard: BTCUSDT.",
-        "airdrops_usage": "Verwendung: /airdrops (keine Argumente).",
+        "commands": "/price [coin] — Bitget-Spotkurs\n/market — Übersicht für BTC, ETH und SOL\n/signal [bitget|mexc] [coin] — 1h-Signal auf beiden Börsen\n/airdrops — Airdrop-Nachrichten der letzten 90 Tage und Entdeckungslink",
+        "signal_usage": "Verwendung: /signal BTC (Bitget + MEXC), /signal bitget BTC oder /signal mexc BTC. Standard: BTCUSDT.",
+        "airdrops_usage": "Verwendung: /airdrops. Zeigt Nachrichten der letzten 90 Tage und einen gekennzeichneten Entdeckungslink.",
         "price_usage": "Verwendung: /price BTC oder /price BTCUSDT. Standardpaar: BTCUSDT.",
         "price_not_found": "Für {symbol} wurde kein Bitget-Spotpaar gefunden.",
         "price_unavailable": "Bitget-Spotkursdaten sind momentan nicht verfügbar.",
@@ -178,12 +178,12 @@ DATA_TEXT = {
         "market_header": "Bitget Spot Marktübersicht\nDatenzeit: {time} UTC\n{lines}",
         "market_line": "{symbol}: {last} ({change} / 24 Std.)",
         "market_unavailable": "Bitget-Spotmarktdaten sind momentan nicht verfügbar.",
-        "prices_available": "Kurse: /price oder /market. Technisches Signal: /signal. Airdrop-Nachrichten: /airdrops.",
+        "prices_available": "Kurse: /price oder /market. Technisches Signal: /signal [bitget|mexc] [coin]. Airdrop-Nachrichten: /airdrops (90 Tage).",
     },
     "ru": {
-        "commands": "/price [coin] — цена Bitget Spot\n/market — сводка BTC, ETH и SOL\n/signal [coin] — технический сигнал на 1 час\n/airdrops — последние новости об airdrop",
-        "signal_usage": "Формат: /signal BTC или /signal BTCUSDT. По умолчанию: BTCUSDT.",
-        "airdrops_usage": "Формат: /airdrops (без аргументов).",
+        "commands": "/price [coin] — цена Bitget Spot\n/market — сводка BTC, ETH и SOL\n/signal [bitget|mexc] [coin] — сигнал 1h на обеих биржах\n/airdrops — новости за 90 дней и ссылка для поиска",
+        "signal_usage": "Формат: /signal BTC (Bitget + MEXC), /signal bitget BTC или /signal mexc BTC. Пара по умолчанию: BTCUSDT.",
+        "airdrops_usage": "Формат: /airdrops. Новости за последние 90 дней и помеченная ссылка для поиска.",
         "price_usage": "Формат: /price BTC или /price BTCUSDT. Пара по умолчанию: BTCUSDT.",
         "price_not_found": "Пара Bitget Spot для {symbol} не найдена.",
         "price_unavailable": "Данные о цене Bitget Spot временно недоступны.",
@@ -191,12 +191,12 @@ DATA_TEXT = {
         "market_header": "Сводка рынка Bitget Spot\nВремя данных: {time} UTC\n{lines}",
         "market_line": "{symbol}: {last} ({change} / 24 ч)",
         "market_unavailable": "Данные рынка Bitget Spot временно недоступны.",
-        "prices_available": "Цены: /price или /market. Технический сигнал: /signal. Новости об airdrop: /airdrops.",
+        "prices_available": "Цены: /price или /market. Технический сигнал: /signal [bitget|mexc] [coin]. Новости об airdrop: /airdrops (90 дней).",
     },
     "ar": {
-        "commands": "/price [coin] — سعر Bitget Spot\n/market — ملخص BTC وETH وSOL\n/signal [coin] — إشارة فنية لمدة ساعة\n/airdrops — أحدث أخبار الإسقاطات المجانية",
-        "signal_usage": "الاستخدام: /signal BTC أو /signal BTCUSDT. الافتراضي: BTCUSDT.",
-        "airdrops_usage": "الاستخدام: /airdrops (لا حاجة إلى معاملات).",
+        "commands": "/price [coin] — سعر Bitget Spot\n/market — ملخص BTC وETH وSOL\n/signal [bitget|mexc] [coin] — إشارة ساعة على المنصتين\n/airdrops — أخبار آخر 90 يوماً ورابط استكشاف",
+        "signal_usage": "الاستخدام: /signal BTC (Bitget + MEXC)، أو /signal bitget BTC، أو /signal mexc BTC. الزوج الافتراضي: BTCUSDT.",
+        "airdrops_usage": "الاستخدام: /airdrops. يعرض أخبار آخر 90 يوماً ورابط استكشاف موسوماً بوضوح.",
         "price_usage": "الاستخدام: /price BTC أو /price BTCUSDT. الزوج الافتراضي: BTCUSDT.",
         "price_not_found": "لم يتم العثور على زوج Bitget Spot لـ {symbol}.",
         "price_unavailable": "بيانات أسعار Bitget Spot غير متاحة مؤقتاً.",
@@ -204,7 +204,7 @@ DATA_TEXT = {
         "market_header": "ملخص سوق Bitget Spot المباشر\nوقت البيانات: {time} UTC\n{lines}",
         "market_line": "{symbol}: {last} ({change} / 24 ساعة)",
         "market_unavailable": "بيانات سوق Bitget Spot غير متاحة مؤقتاً.",
-        "prices_available": "الأسعار: /price أو /market. الإشارة الفنية: /signal. أخبار الإسقاطات: /airdrops.",
+        "prices_available": "الأسعار: /price أو /market. الإشارة الفنية: /signal [bitget|mexc] [coin]. أخبار الإسقاطات: /airdrops (90 يوماً).",
     },
 }
 
@@ -517,23 +517,40 @@ def process_update(update: dict[str, Any]) -> None:
 
     if command == "/signal":
         phrases = DATA_TEXT[language]
-        if len(args) > 1:
+        exchanges = ["bitget", "mexc"]
+        if len(args) == 2 and args[0].lower() in exchanges:
+            exchanges = [args[0].lower()]
+            raw_symbol = args[1]
+        elif len(args) <= 1:
+            raw_symbol = args[0] if args else "BTCUSDT"
+        else:
             send_message(chat_id, phrases["signal_usage"])
             return
-        symbol = normalize_symbol(args[0] if args else "BTCUSDT")
+        symbol = normalize_symbol(raw_symbol)
         if not symbol:
             send_message(chat_id, phrases["signal_usage"])
             return
-        try:
-            rows = fetch_bitget_candles(symbol)
-            signal = analyze_candles(rows, symbol)
-        except (urllib.error.URLError, TimeoutError, ConnectionError, MarketDataUnavailable, ValueError, OSError):
-            send_message(
-                chat_id,
-                market_intelligence.SIGNAL_TEXT[language]["unavailable"].format(symbol=symbol),
-            )
-            return
-        send_message(chat_id, render_signal(signal, language))
+        reports = []
+        signal_text = market_intelligence.SIGNAL_CARD_TEXT[language]
+        for exchange in exchanges:
+            try:
+                rows = fetch_market_candles(exchange, symbol)
+                signal = analyze_candles(rows, symbol, exchange=exchange)
+                reports.append(render_signal(signal, language))
+            except (
+                urllib.error.URLError,
+                TimeoutError,
+                ConnectionError,
+                MarketDataUnavailable,
+                ValueError,
+                OSError,
+            ):
+                reports.append(
+                    signal_text["unavailable"].format(
+                        exchange="Bitget" if exchange == "bitget" else "MEXC", symbol=symbol
+                    )
+                )
+        send_message(chat_id, "\n\n──────────\n\n".join(reports))
         return
 
     if command == "/airdrops":
@@ -543,7 +560,7 @@ def process_update(update: dict[str, Any]) -> None:
         try:
             articles, live_sources = fetch_airdrop_articles()
         except (NewsUnavailable, urllib.error.URLError, TimeoutError, ConnectionError, ValueError, OSError):
-            send_message(chat_id, market_intelligence.AIRDROP_TEXT[language]["unavailable"])
+            send_message(chat_id, market_intelligence.render_airdrop_unavailable(language))
             return
         send_message(chat_id, render_airdrop_news(articles, live_sources, language))
         return
@@ -575,8 +592,8 @@ def main() -> int:
             {"command": "language", "description": "Yanıt dilini seç"},
             {"command": "price", "description": "Bitget Spot fiyatını göster"},
             {"command": "market", "description": "BTC, ETH ve SOL piyasa özeti"},
-            {"command": "signal", "description": "1 saatlik teknik sinyal"},
-            {"command": "airdrops", "description": "Airdrop haber başlıkları"},
+            {"command": "signal", "description": "Bitget/MEXC 1h Spot görünümü"},
+            {"command": "airdrops", "description": "90 günlük airdrop haberleri"},
             {"command": "status", "description": "Bot ve özellik durumu"},
             {"command": "profit", "description": "Kâr verisi durumu"},
             {"command": "stop", "description": "İşlem motoru durumu"},

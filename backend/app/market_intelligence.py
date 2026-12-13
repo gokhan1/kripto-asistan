@@ -1,4 +1,4 @@
-"""Read-only Bitget Spot signals and source-linked crypto airdrop news."""
+"""Read-only Bitget/MEXC Spot scenarios and source-linked airdrop news."""
 from __future__ import annotations
 
 from dataclasses import dataclass
@@ -15,13 +15,15 @@ import urllib.request
 import xml.etree.ElementTree as ET
 
 BITGET_CANDLES_URL = "https://api.bitget.com/api/v2/spot/market/candles"
+MEXC_CANDLES_URL = "https://api.mexc.com/api/v3/klines"
 CANDLE_INTERVAL = "1h"
 CANDLE_MS = 60 * 60 * 1000
 CANDLE_LIMIT = 120
 MAX_CANDLE_AGE_MS = 2 * CANDLE_MS
 MAX_RSS_AGE = timedelta(hours=72)
-MAX_ARTICLE_AGE = timedelta(days=14)
+MAX_ARTICLE_AGE = timedelta(days=90)
 MAX_RSS_BYTES = 1_500_000
+AIRDROP_CATALOG_URL = "https://airdrops.io/latest/"
 USER_AGENT = "KriptoAsistani/0.2 (+https://github.com/gokhan1/kripto-asistan)"
 
 RSS_SOURCES = (
@@ -53,16 +55,20 @@ class NewsUnavailable(ValueError):
 
 @dataclass(frozen=True)
 class MarketSignal:
+    exchange: str
     symbol: str
     label: str
+    score: int
     close: float
     ema20: float
     ema50: float
     rsi14: float
     macd: float
     macd_signal: float
+    atr14: float
+    stop_loss: float | None
+    targets: tuple[float, ...]
     candle_open_ms: int
-    source: str = "Bitget Spot"
     interval: str = CANDLE_INTERVAL
 
 
@@ -74,147 +80,171 @@ class AirdropArticle:
     published: datetime
 
 
-SIGNAL_TEXT = {
-    "tr": {
-        "title": "Bitget Spot teknik sinyali",
-        "buy": "AL koşulları oluştu (yükseliş eğilimi)",
-        "sell": "SAT / riski azalt koşulları oluştu (düşüş eğilimi)",
-        "wait": "BEKLE — göstergeler aynı yönde değil",
-        "close": "Son kapanmış saatlik mum",
-        "indicators": "EMA20 / EMA50: {ema20} / {ema50}\nRSI14: {rsi}\nMACD / sinyal: {macd} / {macd_signal}",
-        "buy_rule": "Al koşulu: kapanış > EMA20 > EMA50, RSI 50–70 ve MACD > sinyal. Bu teknik görünüm, yükselişin sürmesini garanti etmez.",
-        "sell_rule": "Sat koşulu: kapanış < EMA20 < EMA50, RSI < 50 ve MACD < sinyal. Spotta bu, kısa pozisyon değil; elde tutulan varlık için risk azaltma uyarısıdır.",
-        "wait_rule": "Bekle: al/sat koşullarının tamamı birlikte oluşmadı; bu nedenle yönlü sinyal verilmedi.",
-        "invalidation_buy": "İzleme/bozulma eşiği: saatlik kapanış EMA50 altına inerse yükseliş koşulu geçersiz sayılır.",
-        "invalidation_sell": "İzleme/bozulma eşiği: saatlik kapanış EMA50 üzerine çıkarsa düşüş koşulu geçersiz sayılır.",
-        "invalidation_wait": "Yönlü kurulum yok; yeni bir tamamlanmış mumda yeniden değerlendirin.",
-        "risk": "Bilgilendirme amaçlı, tek borsa ve yalnızca teknik göstergeler. Garanti veya kişisel yatırım tavsiyesi değildir; bot emir göndermez.",
-        "unavailable": "{symbol} için yeterli, güncel ve tamamlanmış Bitget Spot mum verisi alınamadı; sinyal üretilmedi.",
-    },
-    "en": {
-        "title": "Bitget Spot technical signal",
-        "buy": "BUY conditions met (upward trend setup)",
-        "sell": "SELL / reduce-risk conditions met (downward trend setup)",
-        "wait": "WAIT — indicators are not aligned",
-        "close": "Last completed 1-hour candle",
-        "indicators": "EMA20 / EMA50: {ema20} / {ema50}\nRSI14: {rsi}\nMACD / signal: {macd} / {macd_signal}",
-        "buy_rule": "Buy rule: close > EMA20 > EMA50, RSI 50–70, and MACD > signal. This technical setup does not guarantee continuation.",
-        "sell_rule": "Sell rule: close < EMA20 < EMA50, RSI < 50, and MACD < signal. For Spot this means a risk-reduction warning for a holding, not a short position.",
-        "wait_rule": "Wait: not all buy or sell conditions are present together, so no directional signal is issued.",
-        "invalidation_buy": "Invalidation watch: a 1-hour close below EMA50 invalidates the bullish setup.",
-        "invalidation_sell": "Invalidation watch: a 1-hour close above EMA50 invalidates the bearish setup.",
-        "invalidation_wait": "No directional setup; reassess after a new completed candle.",
-        "risk": "Informational, single-exchange and technical-indicator-only. Not a guarantee or personal investment advice; the bot places no orders.",
-        "unavailable": "Could not retrieve enough fresh, completed Bitget Spot candles for {symbol}; no signal was generated.",
-    },
-    "es": {
-        "title": "Señal técnica de Bitget Spot",
-        "buy": "Se cumplen las condiciones de COMPRA (sesgo alcista)",
-        "sell": "Se cumplen las condiciones de VENTA / reducir riesgo (sesgo bajista)",
-        "wait": "ESPERAR — los indicadores no están alineados",
-        "close": "Última vela horaria cerrada",
-        "indicators": "EMA20 / EMA50: {ema20} / {ema50}\nRSI14: {rsi}\nMACD / señal: {macd} / {macd_signal}",
-        "buy_rule": "Regla de compra: cierre > EMA20 > EMA50, RSI 50–70 y MACD > señal. Esta configuración no garantiza continuidad.",
-        "sell_rule": "Regla de venta: cierre < EMA20 < EMA50, RSI < 50 y MACD < señal. En Spot indica reducir riesgo de una posición, no abrir un corto.",
-        "wait_rule": "Esperar: no coinciden todas las condiciones de compra ni de venta; no se emite una señal direccional.",
-        "invalidation_buy": "Invalidación: un cierre horario por debajo de EMA50 invalida la configuración alcista.",
-        "invalidation_sell": "Invalidación: un cierre horario por encima de EMA50 invalida la configuración bajista.",
-        "invalidation_wait": "Sin configuración direccional; reevalúa tras una nueva vela cerrada.",
-        "risk": "Informativo, de una sola plataforma y solo técnico. No es garantía ni asesoramiento personal; el bot no envía órdenes.",
-        "unavailable": "No se obtuvieron suficientes velas cerradas y recientes de Bitget Spot para {symbol}; no se generó señal.",
-    },
-    "de": {
-        "title": "Technisches Bitget-Spot-Signal",
-        "buy": "KAUF-Bedingungen erfüllt (Aufwärtstrend-Setup)",
-        "sell": "VERKAUF / Risiko reduzieren erfüllt (Abwärtstrend-Setup)",
-        "wait": "WARTEN — Indikatoren sind nicht abgestimmt",
-        "close": "Letzte abgeschlossene Stundenkerze",
-        "indicators": "EMA20 / EMA50: {ema20} / {ema50}\nRSI14: {rsi}\nMACD / Signal: {macd} / {macd_signal}",
-        "buy_rule": "Kaufregel: Schlusskurs > EMA20 > EMA50, RSI 50–70 und MACD > Signal. Das Setup garantiert keine Fortsetzung.",
-        "sell_rule": "Verkaufsregel: Schlusskurs < EMA20 < EMA50, RSI < 50 und MACD < Signal. Bei Spot ist dies ein Risikohinweis für Bestände, kein Short-Signal.",
-        "wait_rule": "Warten: Nicht alle Kauf- oder Verkaufskriterien liegen gleichzeitig vor; kein Richtungssignal.",
-        "invalidation_buy": "Ungültig: Ein Stundenschluss unter EMA50 hebt das bullische Setup auf.",
-        "invalidation_sell": "Ungültig: Ein Stundenschluss über EMA50 hebt das bärische Setup auf.",
-        "invalidation_wait": "Kein Richtungssignal; nach einer neuen abgeschlossenen Kerze erneut prüfen.",
-        "risk": "Nur Information, eine Börse und technische Indikatoren. Keine Garantie oder persönliche Anlageberatung; der Bot sendet keine Orders.",
-        "unavailable": "Für {symbol} konnten nicht genügend aktuelle, abgeschlossene Bitget-Spot-Kerzen abgerufen werden; kein Signal erstellt.",
-    },
-    "ru": {
-        "title": "Технический сигнал Bitget Spot",
-        "buy": "Условия ПОКУПКИ выполнены (восходящий сценарий)",
-        "sell": "Условия ПРОДАЖИ / снижения риска выполнены (нисходящий сценарий)",
-        "wait": "ОЖИДАНИЕ — индикаторы не согласованы",
-        "close": "Последняя закрытая часовая свеча",
-        "indicators": "EMA20 / EMA50: {ema20} / {ema50}\nRSI14: {rsi}\nMACD / сигнал: {macd} / {macd_signal}",
-        "buy_rule": "Правило покупки: закрытие > EMA20 > EMA50, RSI 50–70 и MACD > сигнала. Сценарий не гарантирует продолжения роста.",
-        "sell_rule": "Правило продажи: закрытие < EMA20 < EMA50, RSI < 50 и MACD < сигнала. Для Spot это предупреждение о снижении риска, а не короткая позиция.",
-        "wait_rule": "Ожидание: условия покупки или продажи совпали не полностью; направленный сигнал не выдан.",
-        "invalidation_buy": "Отмена сценария: закрытие часа ниже EMA50 отменяет бычий сценарий.",
-        "invalidation_sell": "Отмена сценария: закрытие часа выше EMA50 отменяет медвежий сценарий.",
-        "invalidation_wait": "Направленного сценария нет; оцените ситуацию после новой закрытой свечи.",
-        "risk": "Информация, одна биржа и только технические индикаторы. Не гарантия и не персональная рекомендация; бот не отправляет ордера.",
-        "unavailable": "Не удалось получить достаточно свежих закрытых свечей Bitget Spot для {symbol}; сигнал не сформирован.",
-    },
-    "ar": {
-        "title": "إشارة فنية من Bitget Spot",
-        "buy": "تحققت شروط الشراء (اتجاه صاعد محتمل)",
-        "sell": "تحققت شروط البيع / خفض المخاطر (اتجاه هابط محتمل)",
-        "wait": "انتظار — المؤشرات غير متوافقة",
-        "close": "آخر شمعة ساعة مكتملة",
-        "indicators": "EMA20 / EMA50: {ema20} / {ema50}\nRSI14: {rsi}\nMACD / الإشارة: {macd} / {macd_signal}",
-        "buy_rule": "قاعدة الشراء: الإغلاق > EMA20 > EMA50، وRSI بين 50 و70، وMACD أعلى من الإشارة. لا يضمن هذا استمرار الصعود.",
-        "sell_rule": "قاعدة البيع: الإغلاق < EMA20 < EMA50، وRSI < 50، وMACD أدنى من الإشارة. في Spot هو تنبيه لخفض مخاطر الحيازة وليس صفقة بيع على المكشوف.",
-        "wait_rule": "انتظار: لم تجتمع جميع شروط الشراء أو البيع؛ لم تصدر إشارة اتجاهية.",
-        "invalidation_buy": "إبطال الإعداد: إغلاق ساعة أسفل EMA50 يلغي الإعداد الصاعد.",
-        "invalidation_sell": "إبطال الإعداد: إغلاق ساعة أعلى EMA50 يلغي الإعداد الهابط.",
-        "invalidation_wait": "لا يوجد إعداد اتجاهي؛ أعد التقييم بعد شمعة مكتملة جديدة.",
-        "risk": "معلومات فقط، من منصة واحدة وبمؤشرات فنية فقط. ليست ضماناً أو نصيحة استثمارية شخصية؛ البوت لا يرسل أوامر.",
-        "unavailable": "تعذر جلب عدد كافٍ من شموع Bitget Spot المكتملة والحديثة لـ {symbol}؛ لم تُنشأ إشارة.",
-    },
-}
-
 AIRDROP_TEXT = {
     "tr": {
         "title": "Airdrop ile ilgili son haberler",
-        "empty": "Son 14 günde kaynaklarda eşleşen airdrop haberi bulunamadı.",
+        "empty": "Son 90 günde kaynaklarda eşleşen airdrop haberi bulunamadı.",
         "unavailable": "Şu anda güncel haber akışlarına ulaşılamıyor; eski içerik gösterilmedi.",
-        "notice": "Bunlar medya haberidir; aktif kampanya veya uygunluk doğrulaması değildir. Yalnızca resmî proje kanallarından teyit edin. Seed phrase/özel anahtar paylaşmayın; para yatırma isteyen airdrop'lara dikkat edin.",
+        "article_link": "Haber / katılım bilgisi (yayıncı; resmî kampanya teyidi değildir)",
+        "catalog_link": "Katılım keşif kataloğu (Airdrops.io; toplayıcı/yönlendirme olabilir, resmî kampanya teyidi değildir)",
+        "notice": "Bunlar medya haberidir; aktif kampanya veya uygunluk doğrulaması değildir. Katılmadan önce proje alan adını ve duyuruyu resmî kanallardan bağımsız doğrulayın. Seed phrase/özel anahtar paylaşmayın; para yatırma isteyen airdrop'lara dikkat edin.",
         "source_count": "Canlı kaynak sayısı: {count}. Başlıklar yayıncının özgün dilindedir.",
     },
     "en": {
         "title": "Latest airdrop-related news",
-        "empty": "No matching airdrop-related articles were found in the feeds in the last 14 days.",
+        "empty": "No matching airdrop-related articles were found in the feeds in the last 90 days.",
         "unavailable": "Fresh news feeds are unavailable right now; stale items were not shown.",
-        "notice": "These are media reports, not verified active campaigns or eligibility. Confirm only through official project channels. Never share a seed phrase/private key; beware of airdrops requiring deposits.",
+        "article_link": "News / participation information (publisher; not official campaign verification)",
+        "catalog_link": "Airdrop discovery catalog (Airdrops.io; aggregator/redirects may be used, not official campaign verification)",
+        "notice": "These are media reports, not verified active campaigns or eligibility. Independently verify the project domain and announcement through official channels before participating. Never share a seed phrase/private key; beware of airdrops requiring deposits.",
         "source_count": "Live sources: {count}. Headlines remain in the publisher's original language.",
     },
     "es": {
         "title": "Últimas noticias relacionadas con airdrops",
-        "empty": "No se encontraron noticias coincidentes en los últimos 14 días.",
+        "empty": "No se encontraron noticias coincidentes en los últimos 90 días.",
         "unavailable": "Los feeds recientes no están disponibles; no se muestran noticias antiguas.",
-        "notice": "Son noticias de medios, no campañas activas ni elegibilidad verificadas. Confirma solo en canales oficiales del proyecto. Nunca compartas la frase semilla o clave privada; desconfía de airdrops que exijan depósitos.",
+        "article_link": "Noticias / información para participar (editor; no verifica la campaña oficial)",
+        "catalog_link": "Catálogo para descubrir airdrops (Airdrops.io; puede usar redirecciones, no es verificación oficial)",
+        "notice": "Son noticias de medios, no campañas activas ni elegibilidad verificadas. Verifica por separado el dominio y el anuncio en canales oficiales antes de participar. Nunca compartas la frase semilla o clave privada; desconfía de airdrops que exijan depósitos.",
         "source_count": "Fuentes activas: {count}. Los titulares conservan el idioma original del editor.",
     },
     "de": {
         "title": "Aktuelle Airdrop-Nachrichten",
-        "empty": "In den letzten 14 Tagen wurden keine passenden Meldungen gefunden.",
+        "empty": "In den letzten 90 Tagen wurden keine passenden Meldungen gefunden.",
         "unavailable": "Aktuelle Feeds sind nicht erreichbar; veraltete Meldungen werden nicht angezeigt.",
-        "notice": "Dies sind Medienberichte, keine bestätigten aktiven Kampagnen oder Teilnahmebedingungen. Nur über offizielle Projektkanäle prüfen. Niemals Seed-Phrase/Privatschlüssel teilen; Vorsicht bei Airdrops mit Einzahlungspflicht.",
+        "article_link": "Nachricht / Teilnahmeinformationen (Verlag; keine offizielle Kampagnenbestätigung)",
+        "catalog_link": "Airdrop-Entdeckungskatalog (Airdrops.io; Aggregator/Weiterleitungen möglich, keine offizielle Bestätigung)",
+        "notice": "Dies sind Medienberichte, keine bestätigten aktiven Kampagnen oder Teilnahmebedingungen. Projektdomain und Ankündigung vor einer Teilnahme unabhängig über offizielle Kanäle prüfen. Niemals Seed-Phrase/Privatschlüssel teilen; Vorsicht bei Airdrops mit Einzahlungspflicht.",
         "source_count": "Aktuelle Quellen: {count}. Überschriften bleiben in der Originalsprache des Verlags.",
     },
     "ru": {
         "title": "Последние новости об airdrop",
-        "empty": "За последние 14 дней подходящих новостей в лентах не найдено.",
+        "empty": "За последние 90 дней подходящих новостей в лентах не найдено.",
         "unavailable": "Свежие ленты сейчас недоступны; устаревшие новости не показаны.",
-        "notice": "Это сообщения СМИ, а не подтверждённые кампании или право на участие. Проверяйте только официальные каналы проекта. Никогда не сообщайте seed-фразу/закрытый ключ; опасайтесь airdrop с требованием внести депозит.",
+        "article_link": "Новость / сведения об участии (издатель; не подтверждение официальной кампании)",
+        "catalog_link": "Каталог поиска airdrop (Airdrops.io; агрегатор/редиректы, не официальное подтверждение)",
+        "notice": "Это сообщения СМИ, а не подтверждённые кампании или право на участие. Перед участием независимо проверьте домен проекта и объявление через официальные каналы. Никогда не сообщайте seed-фразу/закрытый ключ; опасайтесь airdrop с требованием внести депозит.",
         "source_count": "Актуальных источников: {count}. Заголовки приведены на языке издателя.",
     },
     "ar": {
         "title": "أحدث أخبار الإسقاطات المجانية",
-        "empty": "لم يتم العثور على أخبار مطابقة خلال آخر 14 يوماً.",
+        "empty": "لم يتم العثور على أخبار مطابقة خلال آخر 90 يوماً.",
         "unavailable": "مصادر الأخبار الحديثة غير متاحة الآن؛ لم تُعرض أخبار قديمة.",
-        "notice": "هذه تقارير إعلامية وليست حملات نشطة أو أهلية مؤكدة. تحقّق فقط عبر القنوات الرسمية للمشروع. لا تشارك عبارة الاسترداد أو المفتاح الخاص؛ واحذر من إسقاطات تطلب إيداعاً.",
+        "article_link": "خبر / معلومات المشاركة (الناشر؛ ليس تأكيداً رسمياً للحملة)",
+        "catalog_link": "فهرس استكشاف الإسقاطات (Airdrops.io؛ مجمّع وقد يستخدم إعادة التوجيه، وليس تأكيداً رسمياً)",
+        "notice": "هذه تقارير إعلامية وليست حملات نشطة أو أهلية مؤكدة. تحقّق بشكل مستقل من نطاق المشروع والإعلان عبر القنوات الرسمية قبل المشاركة. لا تشارك عبارة الاسترداد أو المفتاح الخاص؛ واحذر من إسقاطات تطلب إيداعاً.",
         "source_count": "عدد المصادر المتاحة: {count}. العناوين بلغة الناشر الأصلية.",
+    },
+}
+
+SIGNAL_CARD_TEXT = {
+    "tr": {
+        "title": "{exchange} Spot teknik görünümü | {symbol}",
+        "categories": {"strong_bull": "Güçlü yükseliş eğilimi", "moderate_bull": "Orta yükseliş eğilimi", "weak_bull": "Zayıf yükseliş eğilimi", "neutral": "Nötr / karışık", "weak_bear": "Zayıf düşüş eğilimi", "moderate_bear": "Orta düşüş eğilimi", "strong_bear": "Güçlü düşüş eğilimi"},
+        "close": "Son tamamlanmış 1 saatlik mum",
+        "score": "Teknik uyum puanı: {score} (−5…+5). Faktörler: kapanış/EMA20, EMA20/EMA50, RSI eşiği, MACD/sinyal ve MACD/0.",
+        "indicators": "Kapanış: {close} {quote} | EMA20/50: {ema20}/{ema50} | RSI14: {rsi} | MACD/sinyal: {macd}/{macd_signal} | ATR14: {atr}",
+        "entry_bull": "Alış referansı (son kapanış; emir fiyatı değildir): {price} {quote}",
+        "entry_bear": "Referans fiyat (Spot kısa satış sinyali değildir): {price} {quote}",
+        "stop_bull": "Stop-loss referansı: {price} {quote} (1,5 × ATR14; otomatik emir değildir)",
+        "stop_bear": "Yukarı yön senaryo geçersizleşme seviyesi: {price} {quote} (1,5 × ATR14; emir değildir)",
+        "targets_bull": "Beş kademeli satış senaryosu (1R–5R; tahmin veya garanti değildir):",
+        "targets_bear": "Aşağı yön izleme seviyeleri (Spot'ta kısa satış/take-profit talimatı değildir):",
+        "neutral_levels": "Yönlü kurulum yeterince belirgin değil; alış, stop ve hedef seviyeleri üretilmedi.",
+        "formula": "Formül: stop mesafesi 1,5 × ATR14; R = giriş-stop mesafesi; hedefler 1R, 2R, 3R, 4R, 5R. Ücret, spread, kayma ve parite fiyat adımı dahil değildir.",
+        "timestamp": "Veri zamanı: {time} UTC | Kaynak: {exchange} Spot, 1h tamamlanmış mumlar.",
+        "score_warning": "Güç etiketi yalnızca göstergelerin aynı yöndeki uyumudur; başarı olasılığı değildir. Tek borsa/teknik veri, temel analiz veya emir defteri yoktur. Seviyeler senaryodur; bot emir göndermez ve zarar riski sürer.",
+        "unavailable": "{exchange} Spot'ta {symbol} için yeterli, güncel ve tamamlanmış 1 saatlik mum verisi alınamadı; sinyal ve seviyeler üretilmedi.",
+    },
+    "en": {
+        "title": "{exchange} Spot technical view | {symbol}",
+        "categories": {"strong_bull": "Strong bullish bias", "moderate_bull": "Moderate bullish bias", "weak_bull": "Weak bullish bias", "neutral": "Neutral / mixed", "weak_bear": "Weak bearish bias", "moderate_bear": "Moderate bearish bias", "strong_bear": "Strong bearish bias"},
+        "close": "Last completed 1-hour candle",
+        "score": "Indicator alignment score: {score} (−5 to +5). Factors: close/EMA20, EMA20/EMA50, RSI threshold, MACD/signal, and MACD/zero.",
+        "indicators": "Close: {close} {quote} | EMA20/50: {ema20}/{ema50} | RSI14: {rsi} | MACD/signal: {macd}/{macd_signal} | ATR14: {atr}",
+        "entry_bull": "Reference buy price (last close; not an order price): {price} {quote}",
+        "entry_bear": "Reference price (not a Spot short-sale signal): {price} {quote}",
+        "stop_bull": "Reference stop-loss: {price} {quote} (1.5 × ATR14; no order is placed)",
+        "stop_bear": "Upside scenario invalidation: {price} {quote} (1.5 × ATR14; not an order)",
+        "targets_bull": "Five staged sell scenarios (1R–5R; not forecasts or guarantees):",
+        "targets_bear": "Downside watch levels (not Spot short-sale/take-profit instructions):",
+        "neutral_levels": "No sufficiently directional setup; entry, stop and targets were not generated.",
+        "formula": "Formula: stop distance = 1.5 × ATR14; R = entry-to-stop distance; targets = 1R, 2R, 3R, 4R, 5R. Fees, spread, slippage and tick size are excluded.",
+        "timestamp": "Data time: {time} UTC | Source: {exchange} Spot, completed 1h candles.",
+        "score_warning": "The strength label measures indicator alignment, not probability of success. Single-venue technical data only; no fundamentals or order book. Levels are scenarios; the bot places no orders and losses remain possible.",
+        "unavailable": "Could not retrieve enough fresh, completed 1-hour candles for {symbol} on {exchange} Spot; no signal or levels were generated.",
+    },
+    "es": {
+        "title": "Vista técnica de {exchange} Spot | {symbol}",
+        "categories": {"strong_bull": "Sesgo alcista fuerte", "moderate_bull": "Sesgo alcista moderado", "weak_bull": "Sesgo alcista débil", "neutral": "Neutral / mixto", "weak_bear": "Sesgo bajista débil", "moderate_bear": "Sesgo bajista moderado", "strong_bear": "Sesgo bajista fuerte"},
+        "close": "Última vela horaria cerrada",
+        "score": "Puntuación de alineación técnica: {score} (−5 a +5). Factores: cierre/EMA20, EMA20/EMA50, RSI, MACD/señal y MACD/0.",
+        "indicators": "Cierre: {close} {quote} | EMA20/50: {ema20}/{ema50} | RSI14: {rsi} | MACD/señal: {macd}/{macd_signal} | ATR14: {atr}",
+        "entry_bull": "Precio de compra de referencia (último cierre; no es una orden): {price} {quote}",
+        "entry_bear": "Precio de referencia (no es una señal de venta en corto Spot): {price} {quote}",
+        "stop_bull": "Stop-loss de referencia: {price} {quote} (1,5 × ATR14; no se coloca ninguna orden)",
+        "stop_bear": "Invalidación del escenario alcista: {price} {quote} (1,5 × ATR14; no es una orden)",
+        "targets_bull": "Cinco escenarios de venta escalonada (1R–5R; no son pronósticos ni garantías):",
+        "targets_bear": "Niveles de seguimiento bajista (no son instrucciones de corto/take-profit Spot):",
+        "neutral_levels": "No hay una configuración direccional suficiente; no se generaron entrada, stop ni objetivos.",
+        "formula": "Fórmula: distancia del stop = 1,5 × ATR14; R = distancia entrada-stop; objetivos = 1R, 2R, 3R, 4R y 5R. Sin comisiones, spread, deslizamiento ni tick.",
+        "timestamp": "Hora de datos: {time} UTC | Fuente: {exchange} Spot, velas cerradas de 1 h.",
+        "score_warning": "La fuerza mide la alineación de indicadores, no la probabilidad de éxito. Solo datos técnicos de una plataforma; sin fundamentales ni libro de órdenes. Los niveles son escenarios; el bot no envía órdenes y existe riesgo de pérdida.",
+        "unavailable": "No se obtuvieron suficientes velas horarias recientes y cerradas para {symbol} en {exchange} Spot; no se generaron señales ni niveles.",
+    },
+    "de": {
+        "title": "Technische Übersicht {exchange} Spot | {symbol}",
+        "categories": {"strong_bull": "Starke Aufwärtstendenz", "moderate_bull": "Moderate Aufwärtstendenz", "weak_bull": "Schwache Aufwärtstendenz", "neutral": "Neutral / uneinheitlich", "weak_bear": "Schwache Abwärtstendenz", "moderate_bear": "Moderate Abwärtstendenz", "strong_bear": "Starke Abwärtstendenz"},
+        "close": "Letzte abgeschlossene Stundenkerze",
+        "score": "Indikator-Ausrichtung: {score} (−5 bis +5). Faktoren: Schluss/EMA20, EMA20/EMA50, RSI-Schwelle, MACD/Signal und MACD/0.",
+        "indicators": "Schluss: {close} {quote} | EMA20/50: {ema20}/{ema50} | RSI14: {rsi} | MACD/Signal: {macd}/{macd_signal} | ATR14: {atr}",
+        "entry_bull": "Referenz-Kaufpreis (letzter Schluss; kein Orderpreis): {price} {quote}",
+        "entry_bear": "Referenzpreis (kein Spot-Leerverkaufssignal): {price} {quote}",
+        "stop_bull": "Referenz-Stop-Loss: {price} {quote} (1,5 × ATR14; keine Order wird platziert)",
+        "stop_bear": "Aufwärts-Szenario ungültig ab: {price} {quote} (1,5 × ATR14; keine Order)",
+        "targets_bull": "Fünf gestaffelte Verkaufsszenarien (1R–5R; keine Prognose oder Garantie):",
+        "targets_bear": "Abwärts-Beobachtungsniveaus (keine Spot-Short-/Take-Profit-Anweisung):",
+        "neutral_levels": "Kein ausreichend gerichtetes Setup; Einstieg, Stop und Ziele wurden nicht berechnet.",
+        "formula": "Formel: Stop-Abstand = 1,5 × ATR14; R = Abstand Einstieg-Stop; Ziele = 1R, 2R, 3R, 4R, 5R. Gebühren, Spread, Slippage und Tickgröße fehlen.",
+        "timestamp": "Datenzeit: {time} UTC | Quelle: {exchange} Spot, abgeschlossene 1h-Kerzen.",
+        "score_warning": "Die Stärke misst Indikator-Ausrichtung, nicht die Erfolgswahrscheinlichkeit. Nur technische Daten einer Börse; keine Fundamentaldaten oder Orderbuchdaten. Niveaus sind Szenarien; der Bot sendet keine Orders, Verluste bleiben möglich.",
+        "unavailable": "Für {symbol} auf {exchange} Spot konnten nicht genügend aktuelle, abgeschlossene Stundenkerzen abgerufen werden; keine Signale oder Niveaus erstellt.",
+    },
+    "ru": {
+        "title": "Технический обзор {exchange} Spot | {symbol}",
+        "categories": {"strong_bull": "Сильный восходящий уклон", "moderate_bull": "Умеренный восходящий уклон", "weak_bull": "Слабый восходящий уклон", "neutral": "Нейтрально / смешанно", "weak_bear": "Слабый нисходящий уклон", "moderate_bear": "Умеренный нисходящий уклон", "strong_bear": "Сильный нисходящий уклон"},
+        "close": "Последняя закрытая часовая свеча",
+        "score": "Оценка согласованности индикаторов: {score} (от −5 до +5). Факторы: закрытие/EMA20, EMA20/EMA50, RSI, MACD/сигнал и MACD/0.",
+        "indicators": "Закрытие: {close} {quote} | EMA20/50: {ema20}/{ema50} | RSI14: {rsi} | MACD/сигнал: {macd}/{macd_signal} | ATR14: {atr}",
+        "entry_bull": "Ориентир покупки (последнее закрытие; не цена ордера): {price} {quote}",
+        "entry_bear": "Ориентир цены (не сигнал на короткую Spot-позицию): {price} {quote}",
+        "stop_bull": "Ориентир стоп-лосса: {price} {quote} (1,5 × ATR14; ордер не выставляется)",
+        "stop_bear": "Отмена восходящего сценария выше: {price} {quote} (1,5 × ATR14; не ордер)",
+        "targets_bull": "Пять ступенчатых сценариев продажи (1R–5R; не прогноз и не гарантия):",
+        "targets_bear": "Уровни наблюдения вниз (не инструкция для шорта/тейк-профита Spot):",
+        "neutral_levels": "Нет достаточно выраженного направления; вход, стоп и цели не рассчитаны.",
+        "formula": "Формула: расстояние стопа = 1,5 × ATR14; R = расстояние вход-стоп; цели = 1R, 2R, 3R, 4R, 5R. Комиссии, спред, проскальзывание и шаг цены не учтены.",
+        "timestamp": "Время данных: {time} UTC | Источник: {exchange} Spot, закрытые свечи 1h.",
+        "score_warning": "Сила показывает согласованность индикаторов, а не вероятность успеха. Только технические данные одной биржи; без фундаментальных и биржевых стаканных данных. Уровни — сценарии; бот не отправляет ордера, убытки возможны.",
+        "unavailable": "Не удалось получить достаточно свежих закрытых часовых свечей для {symbol} на {exchange} Spot; сигналы и уровни не созданы.",
+    },
+    "ar": {
+        "title": "التحليل الفني لـ {exchange} Spot | {symbol}",
+        "categories": {"strong_bull": "ميل صعودي قوي", "moderate_bull": "ميل صعودي متوسط", "weak_bull": "ميل صعودي ضعيف", "neutral": "محايد / مختلط", "weak_bear": "ميل هبوطي ضعيف", "moderate_bear": "ميل هبوطي متوسط", "strong_bear": "ميل هبوطي قوي"},
+        "close": "آخر شمعة ساعة مكتملة",
+        "score": "درجة توافق المؤشرات: {score} (من −5 إلى +5). العوامل: الإغلاق/EMA20 وEMA20/EMA50 وRSI وMACD/الإشارة وMACD/0.",
+        "indicators": "الإغلاق: {close} {quote} | EMA20/50: {ema20}/{ema50} | RSI14: {rsi} | MACD/الإشارة: {macd}/{macd_signal} | ATR14: {atr}",
+        "entry_bull": "سعر شراء مرجعي (آخر إغلاق؛ ليس سعر أمر): {price} {quote}",
+        "entry_bear": "سعر مرجعي (ليس إشارة بيع على المكشوف في Spot): {price} {quote}",
+        "stop_bull": "مرجع وقف الخسارة: {price} {quote} (1.5 × ATR14؛ لا يتم وضع أمر)",
+        "stop_bear": "إبطال السيناريو الصاعد فوق: {price} {quote} (1.5 × ATR14؛ ليس أمراً)",
+        "targets_bull": "خمسة مستويات بيع تدريجية افتراضية (1R–5R؛ ليست توقعات أو ضمانات):",
+        "targets_bear": "مستويات مراقبة هبوطية (ليست تعليمات بيع على المكشوف/جني ربح في Spot):",
+        "neutral_levels": "لا يوجد اتجاه واضح بما يكفي؛ لم يتم إنشاء دخول أو وقف أو أهداف.",
+        "formula": "المعادلة: مسافة الوقف = 1.5 × ATR14؛ R = مسافة الدخول إلى الوقف؛ الأهداف = 1R و2R و3R و4R و5R. لا تشمل الرسوم أو السبريد أو الانزلاق أو خطوة السعر.",
+        "timestamp": "وقت البيانات: {time} UTC | المصدر: {exchange} Spot، شموع 1h مكتملة.",
+        "score_warning": "تقيس القوة توافق المؤشرات لا احتمال النجاح. بيانات فنية من منصة واحدة فقط؛ دون أساسيات أو دفتر أوامر. المستويات سيناريوهات؛ البوت لا يرسل أوامر والخسارة ممكنة.",
+        "unavailable": "تعذر جلب عدد كافٍ من شموع الساعة الحديثة والمكتملة لـ {symbol} على {exchange} Spot؛ لم تُنشأ إشارة أو مستويات.",
     },
 }
 
@@ -324,41 +354,101 @@ def _macd(values: list[float]) -> tuple[list[float | None], list[float | None]]:
     return line, signal
 
 
-def fetch_bitget_candles(symbol: str, limit: int = CANDLE_LIMIT) -> list[list[str]]:
-    query = urllib.parse.urlencode({"symbol": symbol, "granularity": CANDLE_INTERVAL, "limit": limit})
+def fetch_market_candles(exchange: str, symbol: str, limit: int = CANDLE_LIMIT) -> list[list]:
+    exchange = exchange.lower()
+    if exchange == "bitget":
+        query = urllib.parse.urlencode(
+            {"symbol": symbol, "granularity": CANDLE_INTERVAL, "limit": min(limit, 1000)}
+        )
+        url = f"{BITGET_CANDLES_URL}?{query}"
+    elif exchange == "mexc":
+        query = urllib.parse.urlencode(
+            {"symbol": symbol, "interval": "60m", "limit": min(limit, 500)}
+        )
+        url = f"{MEXC_CANDLES_URL}?{query}"
+    else:
+        raise MarketDataUnavailable("Unsupported exchange")
+
     request = urllib.request.Request(
-        f"{BITGET_CANDLES_URL}?{query}",
-        headers={"Accept": "application/json", "User-Agent": USER_AGENT},
+        url, headers={"Accept": "application/json", "User-Agent": USER_AGENT}
     )
     try:
         with urllib.request.urlopen(request, timeout=12) as response:
             body = response.read(500_000)
     except (urllib.error.URLError, TimeoutError, OSError) as exc:
-        raise MarketDataUnavailable("Bitget candle request failed") from exc
-    payload = json.loads(body.decode("utf-8"))
-    if str(payload.get("code")) != "00000":
-        raise MarketDataUnavailable("Bitget returned no candle data")
-    return payload.get("data") or []
+        raise MarketDataUnavailable(f"{exchange} candle request failed") from exc
+
+    try:
+        payload = json.loads(body.decode("utf-8"))
+    except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+        raise MarketDataUnavailable(f"{exchange} returned invalid candle data") from exc
+    if exchange == "bitget":
+        if not isinstance(payload, dict) or str(payload.get("code")) != "00000":
+            raise MarketDataUnavailable("Bitget returned no candle data")
+        rows = payload.get("data") or []
+    else:
+        if not isinstance(payload, list):
+            raise MarketDataUnavailable("MEXC returned no candle data")
+        rows = payload
+    if not isinstance(rows, list) or not rows:
+        raise MarketDataUnavailable(f"{exchange} returned no candles for this pair")
+    return rows
+
+
+def fetch_bitget_candles(symbol: str, limit: int = CANDLE_LIMIT) -> list[list]:
+    """Backward-compatible wrapper for the Bitget-only market-data command."""
+    return fetch_market_candles("bitget", symbol, limit)
+
+
+def _sign(value: float) -> int:
+    return 1 if value > 0 else -1 if value < 0 else 0
+
+
+def _classify_score(score: int) -> str:
+    if score >= 4:
+        return "strong_bull"
+    if score == 3:
+        return "moderate_bull"
+    if score == 2:
+        return "weak_bull"
+    if score <= -4:
+        return "strong_bear"
+    if score == -3:
+        return "moderate_bear"
+    if score == -2:
+        return "weak_bear"
+    return "neutral"
 
 
 def analyze_candles(
-    rows: list[list[str]], symbol: str, now_ms: int | None = None
+    rows: list[list],
+    symbol: str,
+    now_ms: int | None = None,
+    exchange: str = "bitget",
 ) -> MarketSignal:
     now_ms = int(time.time() * 1000) if now_ms is None else now_ms
-    candles: dict[int, float] = {}
+    candles: dict[int, tuple[float, float, float]] = {}
     for row in rows:
-        if len(row) < 5:
+        if not isinstance(row, (list, tuple)) or len(row) < 5:
             continue
         try:
             open_ms = int(row[0])
-            close = float(row[4])
+            high, low, close = float(row[2]), float(row[3]), float(row[4])
         except (TypeError, ValueError, OverflowError):
             continue
-        if close > 0 and math.isfinite(close):
-            candles[open_ms] = close
+        if (
+            open_ms >= 0
+            and all(math.isfinite(value) for value in (high, low, close))
+            and high >= close >= low > 0
+        ):
+            candles[open_ms] = (high, low, close)
 
     closed = sorted(
-        ((open_ms, close) for open_ms, close in candles.items() if open_ms + CANDLE_MS <= now_ms),
+        (
+            (open_ms, high, low, close)
+            for open_ms, (high, low, close) in candles.items()
+            if open_ms + CANDLE_MS <= now_ms
+        ),
         key=lambda item: item[0],
     )
     if len(closed) < 60:
@@ -366,42 +456,78 @@ def analyze_candles(
     if any(closed[i][0] - closed[i - 1][0] > 3 * CANDLE_MS for i in range(1, len(closed))):
         raise MarketDataUnavailable("Candle history contains a large gap")
 
-    candle_open_ms, close = closed[-1]
+    candle_open_ms, _, _, close = closed[-1]
     if now_ms - (candle_open_ms + CANDLE_MS) > MAX_CANDLE_AGE_MS:
         raise MarketDataUnavailable("Latest completed candle is stale")
 
-    closes = [value for _, value in closed]
+    closes = [candle[3] for candle in closed]
     ema20 = _ema(closes, 20)[-1]
     ema50 = _ema(closes, 50)[-1]
     rsi14 = _rsi(closes, 14)[-1]
-    macd_line, macd_signal = _macd(closes)
+    macd_line, macd_signals = _macd(closes)
     macd_value = macd_line[-1]
-    signal_value = macd_signal[-1]
+    signal_value = macd_signals[-1]
     if None in (ema20, ema50, rsi14, macd_value, signal_value):
         raise MarketDataUnavailable("Indicators could not be calculated")
 
-    if close > ema20 > ema50 and 50 <= rsi14 <= 70 and macd_value > signal_value:
-        label = "buy"
-    elif close < ema20 < ema50 and rsi14 < 50 and macd_value < signal_value:
-        label = "sell"
-    else:
-        label = "wait"
+    true_ranges = [closed[0][1] - closed[0][2]]
+    for index in range(1, len(closed)):
+        _, high, low, _ = closed[index]
+        prior_close = closed[index - 1][3]
+        true_ranges.append(max(high - low, abs(high - prior_close), abs(low - prior_close)))
+    if len(true_ranges) < 14:
+        raise MarketDataUnavailable("ATR history is insufficient")
+    atr14 = sum(true_ranges[:14]) / 14
+    for true_range in true_ranges[14:]:
+        atr14 = (13 * atr14 + true_range) / 14
+    if not math.isfinite(atr14) or atr14 <= 0:
+        raise MarketDataUnavailable("ATR could not be calculated")
+
+    score = (
+        _sign(close - float(ema20))
+        + _sign(float(ema20) - float(ema50))
+        + (1 if float(rsi14) >= 55 else -1 if float(rsi14) <= 45 else 0)
+        + _sign(float(macd_value) - float(signal_value))
+        + _sign(float(macd_value))
+    )
+    label = _classify_score(score)
+
+    direction = 1 if score >= 2 else -1 if score <= -2 else 0
+    stop_loss: float | None = None
+    targets: tuple[float, ...] = ()
+    if direction:
+        risk_unit = 1.5 * atr14
+        candidate_stop = close - direction * risk_unit
+        if candidate_stop <= 0 or not math.isfinite(candidate_stop):
+            raise MarketDataUnavailable("ATR risk levels are invalid for this price")
+        stop_loss = candidate_stop
+        targets = tuple(close + direction * risk_unit * multiple for multiple in range(1, 6))
 
     return MarketSignal(
+        exchange=exchange.lower(),
         symbol=symbol,
         label=label,
+        score=score,
         close=close,
         ema20=float(ema20),
         ema50=float(ema50),
         rsi14=float(rsi14),
         macd=float(macd_value),
         macd_signal=float(signal_value),
+        atr14=atr14,
+        stop_loss=stop_loss,
+        targets=targets,
         candle_open_ms=candle_open_ms,
     )
 
 
-def _format_number(value: float, language: str, places: int = 6) -> str:
-    rendered = f"{value:,.{places}f}".rstrip("0").rstrip(".")
+def _format_number(value: float | None, language: str, places: int = 6) -> str:
+    if value is None or not math.isfinite(value):
+        return "—"
+    decimals = places
+    if 0 < abs(value) < 1:
+        decimals = max(decimals, min(16, math.ceil(-math.log10(abs(value))) + 2))
+    rendered = f"{value:,.{decimals}f}".rstrip("0").rstrip(".")
     if language in {"tr", "de", "es", "ru"}:
         rendered = rendered.replace(",", "\0").replace(".", ",").replace("\0", ".")
     return rendered
@@ -411,49 +537,71 @@ def _format_datetime(value: datetime) -> str:
     return value.astimezone(timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
 
 
-_PRICE_LABELS = {
-    "tr": "Kapanış",
-    "en": "Close",
-    "es": "Cierre",
-    "de": "Schlusskurs",
-    "ru": "Закрытие",
-    "ar": "الإغلاق",
-}
-_SOURCE_LABELS = {
-    "tr": "Kaynak",
-    "en": "Source",
-    "es": "Fuente",
-    "de": "Quelle",
-    "ru": "Источник",
-    "ar": "المصدر",
-}
-
-
 def render_signal(signal: MarketSignal, language: str) -> str:
-    phrases = SIGNAL_TEXT.get(language, SIGNAL_TEXT["tr"])
-    label_key = signal.label if signal.label in {"buy", "sell", "wait"} else "wait"
-    candle_time = datetime.fromtimestamp(signal.candle_open_ms / 1000, tz=timezone.utc) + timedelta(hours=1)
-    rule_key = f"{label_key}_rule"
-    invalidation_key = f"invalidation_{label_key}"
-    return "\n".join(
-        (
-            f"{phrases['title']} | {signal.symbol}",
-            f"{phrases[label_key]}",
-            f"{phrases['close']}: {_format_datetime(candle_time)}",
-            f"{_PRICE_LABELS.get(language, _PRICE_LABELS['tr'])}: {_format_number(signal.close, language)}",
-            phrases["indicators"].format(
-                ema20=_format_number(signal.ema20, language),
-                ema50=_format_number(signal.ema50, language),
-                rsi=_format_number(signal.rsi14, language, 2),
-                macd=_format_number(signal.macd, language),
-                macd_signal=_format_number(signal.macd_signal, language),
-            ),
-            phrases[rule_key],
-            phrases[invalidation_key],
-            f"{_SOURCE_LABELS.get(language, _SOURCE_LABELS['tr'])}: {signal.source}; {signal.interval}; {phrases['close'].lower()}.",
-            phrases["risk"],
-        )
+    phrases = SIGNAL_CARD_TEXT.get(language, SIGNAL_CARD_TEXT["tr"])
+    category = phrases["categories"].get(signal.label, phrases["categories"]["neutral"])
+    quote = next(
+        (asset for asset in ("USDT", "USDC", "BTC", "ETH", "EUR") if signal.symbol.endswith(asset)),
+        "",
     )
+    quote_suffix = f" {quote}" if quote else ""
+    candle_time = datetime.fromtimestamp(
+        (signal.candle_open_ms + CANDLE_MS) / 1000, tz=timezone.utc
+    )
+    values = {
+        "exchange": "MEXC" if signal.exchange == "mexc" else "Bitget" if signal.exchange == "bitget" else signal.exchange,
+        "symbol": signal.symbol,
+        "score": f"{signal.score:+d}",
+        "close": _format_number(signal.close, language),
+        "ema20": _format_number(signal.ema20, language),
+        "ema50": _format_number(signal.ema50, language),
+        "rsi": _format_number(signal.rsi14, language, 2),
+        "macd": _format_number(signal.macd, language),
+        "macd_signal": _format_number(signal.macd_signal, language),
+        "atr": _format_number(signal.atr14, language),
+        "price": _format_number(signal.close, language),
+        "quote": quote,
+        "time": candle_time.strftime("%Y-%m-%d %H:%M:%S"),
+    }
+    lines = [
+        phrases["title"].format(**values),
+        category,
+        phrases["score"].format(**values),
+        phrases["indicators"].format(**values),
+        phrases["timestamp"].format(**values),
+    ]
+
+    bullish = signal.label.endswith("_bull")
+    bearish = signal.label.endswith("_bear")
+    if bullish:
+        lines.extend(
+            (
+                phrases["entry_bull"].format(**values),
+                phrases["stop_bull"].format(price=_format_number(signal.stop_loss, language), quote=quote_suffix),
+                phrases["targets_bull"],
+            )
+        )
+        lines.extend(
+            f"{index}R: {_format_number(target, language)}{quote_suffix}"
+            for index, target in enumerate(signal.targets, start=1)
+        )
+    elif bearish:
+        lines.extend(
+            (
+                phrases["entry_bear"].format(**values),
+                phrases["stop_bear"].format(price=_format_number(signal.stop_loss, language), quote=quote_suffix),
+                phrases["targets_bear"],
+            )
+        )
+        lines.extend(
+            f"{index}R: {_format_number(target, language)}{quote_suffix}"
+            for index, target in enumerate(signal.targets, start=1)
+        )
+    else:
+        lines.append(phrases["neutral_levels"])
+
+    lines.extend((phrases["formula"], phrases["score_warning"]))
+    return "\n".join(lines)
 
 
 def _parse_pubdate(value: str) -> datetime | None:
@@ -584,10 +732,28 @@ def render_airdrop_news(
                 (
                     "",
                     f"[{_format_datetime(article.published)}] {article.title}",
-                    f"{article.source}: {article.url}",
+                    f"{article.source} — {phrases['article_link']}: {article.url}",
                 )
             )
     else:
         lines.extend(("", phrases["empty"]))
-    lines.extend(("", phrases["notice"]))
+    lines.extend(
+        (
+            "",
+            f"{phrases['catalog_link']}: {AIRDROP_CATALOG_URL}",
+            "",
+            phrases["notice"],
+        )
+    )
     return "\n".join(lines)
+
+
+def render_airdrop_unavailable(language: str) -> str:
+    phrases = AIRDROP_TEXT.get(language, AIRDROP_TEXT["tr"])
+    return "\n\n".join(
+        (
+            phrases["unavailable"],
+            f"{phrases['catalog_link']}: {AIRDROP_CATALOG_URL}",
+            phrases["notice"],
+        )
+    )
