@@ -1,59 +1,57 @@
 # Kripto Asistanı
 
-Türkçe kripto piyasası tarama, analiz ve olay takibi ürünü. Amaç; teknik göstergeleri, proje/fundamental gelişmeleri ve kaynakları açıklanabilir sinyallerle bir araya getirmek, ardından kullanıcıların stratejileri önce sanal portföyde denemesini sağlamaktır.
+Telegram üzerinden Bitget Spot piyasa fiyatlarını, basit ve açıklanabilir saatlik teknik sinyalleri ve airdrop ile ilgili haber başlıklarını sunan başlangıç ürünü. Amaç, göstergeleri ve kaynakları görünür kılmak; sinyalleri kesin al/sat talimatı gibi sunmamak ve gerçek işlem riskini azaltmaya yönelik kontrolleri ileride ayrı aşamalarda ele almaktır.
 
-> **Risk notu:** Kripto varlıklarda zarar olasılığı ortadan kaldırılamaz. Bu proje kâr garantisi veya yatırım tavsiyesi sunmaz. İlk sürüm yalnızca izleme ve sanal işlem içindir; gerçek emir yürütme bu depoda uygulanmamıştır ve varsayılan olarak kapalıdır.
+> **Risk notu:** Kripto varlıklarda zarar olasılığı ortadan kaldırılamaz. Bu proje kâr garantisi veya kişisel yatırım tavsiyesi sunmaz. Bot Bitget hesabına bağlanmaz, gerçek emir göndermez ve haber başlıkları airdrop uygunluğunu doğrulamaz.
 
-## Ürün hedefi
+## Kullanılabilir Telegram komutları
 
-- Spot piyasalar için piyasa tarama ve teknik analiz.
-- Kilit açılımları, airdrop duyuruları, forklar, ağ yükseltmeleri, listelemeler, ortaklıklar ve benzeri olayları kaynak bağlantısı ve zaman damgasıyla takip etme.
-- Sinyallerin dayanağını ve geçersizlik koşullarını Türkçe açıklama; sinyalleri kesin al/sat talimatı gibi sunmama.
-- Önce paper trading ve geriye dönük ölçüm; sonrasında, ayrı güvenlik incelemesi ve açık kullanıcı onayıyla borsa bağlantısı.
-- Abonelik, kullanıcı hesabı ve Telegram bildirimlerini ilerleyen aşamalarda ekleme.
+Bot şu anda GitHub Actions üzerinde long-polling ile çalışır. Sohbet dilini `/language` ile Türkçe, İngilizce, İspanyolca, Almanca, Rusça veya Arapça seçebilirsiniz. Komut açıklamaları seçilen dile göre verilir; haber başlıkları kaynak yayının özgün dilinde kalır.
 
-## Başlangıç mimarisi
+| Komut | İşlev |
+|---|---|
+| `/start`, `/help` | Başlangıç ve komut listesi |
+| `/language` | Sohbet dilini seçme/değiştirme |
+| `/price [coin]` | Bitget Spot son fiyatı, 24 saat değişimi, yüksek/düşük ve hacim |
+| `/market` | BTC, ETH ve SOL için Bitget Spot fiyat/24 saat değişim özeti |
+| `/signal [coin]` | Bitget Spot'tan son tamamlanmış 1 saatlik mumlarla teknik görünüm; ör. `/signal BTC` |
+| `/airdrops` | Güncel RSS haber akışlarından airdrop ile ilgili başlıklar ve kaynak bağlantıları |
+| `/status` | Listener, veri özellikleri ve işlem durumunu görüntüleme |
+| `/profit`, `/stop`, `/cancel_open_order` | İşlem kaydı/gerçek işlem entegrasyonunun henüz bulunmadığını açıklayan durum yanıtları |
 
-- `web/`: planlanan Next.js Türkçe paneli.
-- `backend/`: FastAPI servisi ve testleri.
-- İlerleyen aşamada: PostgreSQL (kullanıcı/olay/işlem kayıtları), Redis (kuyruk ve önbellek), kaynak adaptörleri ve abonelik sağlayıcısı.
-- İlk borsa veri adaptörü hedefi Bitget Spot'un herkese açık piyasa verisidir. API anahtarı gerektiren işlemler başlangıç kapsamına dahil değildir.
+## Teknik sinyal yöntemi ve sınırları
 
-## Mevcut durum
+`/signal` komutu Bitget'in herkese açık Spot mum uç noktasını kullanır; API anahtarı veya emir izni gerekmez. Sinyal, kapanmamış saatlik mumu dışarıda bırakır ve EMA20, EMA50, RSI14 ve MACD(12,26,9) ile oluşturulur. **AL** görünümü için kapanış > EMA20 > EMA50, RSI 50–70 ve MACD > sinyal koşullarının tamamı; **SAT/risk azaltma** görünümü için kapanış < EMA20 < EMA50, RSI < 50 ve MACD < sinyal koşullarının tamamı aranır. Diğer durumlarda bot **BEKLE** der. Yeterli, taze veya kesintisiz mum verisi yoksa sinyal vermek yerine veri uyarısı gösterir.
 
-FastAPI sağlık kontrolüne ek olarak `backend/app/telegram_bot.py` temel Telegram long-polling dinleyicisidir. `/language` komutundan Türkçe, İngilizce, İspanyolca, Almanca, Rusça veya Arapça seçilebilir; bot yanıtları seçilen dilde verilir. Dil tercihi Actions cache'inde sohbet numarasını açık biçimde saklamayan HMAC anahtarıyla tutulur. `/price [coin]` Bitget Spot'tan anlık parite fiyatını; `/market` BTC, ETH ve SOL fiyat/24 saat değişim özetini getirir. Bu herkese açık fiyat verisi API anahtarı gerektirmez ve emir göndermez. `/start`, `/help`, `/status`, `/profit`, `/stop` ve `/cancel_open_order` komutları da desteklenir. GitHub Actions dinleyiciyi Türkiye saatiyle 05:05, 11:05, 17:05 ve 23:05'te (6 saatte bir) yeniden başlatacak şekilde planlanır; yeni çalışma önceki listener'ı devralır. GitHub zamanlanmış işleri yoğunlukta geciktirebilir; her çalışma en fazla 360 dakika sürer ve bu yöntem 7/24 çalışma garantisi vermez. `web/` klasörü şimdilik arayüz geliştirme alanıdır.
+Bu yöntem tek borsanın teknik göstergelerine dayalı basit bir filtredir; temel analiz, haber etkisi, emir defteri/likidite, diğer borsalar veya piyasanın tamamı analiz edilmez. “SAT” Spot varlık için kısa pozisyon açmak değil, risk azaltma koşulu anlamına gelir. Gösterilen EMA50 eşikleri yalnızca senaryo geçersizleşme izleme kuralıdır; garantili stop-loss veya emir değildir. Hiçbir sinyal gelecekteki fiyatı ya da zararı önleyemez.
 
-## Yerelde çalıştırma
+## Airdrop haber akışı ve güvenlik
+
+`/airdrops`, CoinDesk, Cointelegraph ve CryptoPotato RSS akışlarında anahtar sözcük eşleşmesi yaparak son 14 günün en fazla beş başlığını listeler. Kaynağın en yeni öğesi 72 saatten eskiyse o akış atlanır; tüm akışlar erişilemiyor veya eskiyse bot eski haber göstermeden uyarı verir. Bir yayın akışına erişim engellenirse diğer erişilebilir akış kullanılabilir. Her sonuçta yayın tarihi, yayıncı ve haber bağlantısı yer alır. Her istekte mevcut akışlarda eşleşme bulunması garanti değildir; eşleşme yoksa bot bunu açıkça söyler.
+
+Bu çıktı **medya haberi** niteliğindedir; aktif kampanya, token dağıtımı veya kullanıcı uygunluğu doğrulaması değildir. Proje duyurusunu resmî kanaldan bağımsız teyit edin. Seed phrase/özel anahtar paylaşmayın ve “airdrop” gerekçesiyle para yatırma, imza veya cüzdan yetkisi isteyen taleplere dikkat edin. Kaynaklar ve tazelik kuralları [`docs/data-sources.md`](docs/data-sources.md) içinde belgelenmiştir.
+
+## Çalıştırma ve zamanlama
+
+`.github/workflows/telegram-bot.yml` botu Türkiye saatiyle 05:05, 11:05, 17:05 ve 23:05'te (altı saatte bir) başlatır; manuel çalıştırma da mümkündür. Her çalışma en fazla 360 dakika sürer ve aynı anda tek listener için concurrency replacement kullanılır. GitHub Actions zamanlanmış işleri yoğunlukta geciktirebilir veya atlayabilir; bu yöntem 7/24 çalışma garantisi değildir.
+
+GitHub Actions Secrets içinde `TELEGRAM_BOT_TOKEN` tanımlanmalıdır. Dil tercihi Actions cache'inde HMAC türetilmiş sohbet anahtarıyla saklanır; sohbet numarası açıkça cache'e yazılmaz. Botun çalışması için ayrıca Bitget API anahtarı gerekmez.
+
+## Yerel geliştirme ve test
 
 ```bash
 cd backend
-python -m pip install -e ".[test]"
-uvicorn app.main:app --reload
-```
-
-Sağlık kontrolü: `http://127.0.0.1:8000/health`
-OpenAPI: `http://127.0.0.1:8000/docs`
-
-Testler:
-
-```bash
-cd backend
+python -m pip install -e "[test]"
 python -m pytest
 ```
 
-## Güvenli geliştirme kuralları
+FastAPI sağlık kontrolü `http://127.0.0.1:8000/health`, OpenAPI şeması `http://127.0.0.1:8000/docs` adresindedir. Telegram botunu yerelde çalıştırmak için `TELEGRAM_BOT_TOKEN` ortam değişkenini güvenli biçimde ayarlayıp `python app/telegram_bot.py` komutunu kullanın.
 
-`TRADING_MODE` paper olarak kalır; bu temel sürümde canlı emir gönderen kod yoktur. API anahtarlarını sohbete, kaynak koda, `.env.example` dosyasına veya loglara koymayın. Gerçek zamanlı entegrasyon aşamasında yalnızca gerekli en düşük izinli anahtarlar GitHub Secrets veya uygun bir secret manager üzerinden yönetilecektir. `backend/.env` gibi yerel ayar dosyaları Git'e eklenmez. GitHub Actions'ta dış URL'den indirilen ve sırlarla aynı işte çalıştırılan kod kullanılmaz. Gerçek para özelliği; paper trading sonuçları, testler, emir/limit kontrolleri, durdurma anahtarı ve ayrı kullanıcı onayı olmadan etkinleştirilmeyecektir.
+## Mimari ve güvenli geliştirme
 
-## Yol haritası
+- `backend/app/telegram_bot.py`: Telegram dinleyicisi, dil tercihleri ve komut yönlendirmesi.
+- `backend/app/market_intelligence.py`: Bitget mum sinyali ve RSS haber süzgeci.
+- `backend/tests/`: sağlık kontrolü, sinyal kuralları, veri tazeliği, haber doğrulama ve komut yönlendirme testleri.
+- `web/`: ileride geliştirilecek arayüz alanı.
 
-1. Güvenli API/UI temelini ve Bitget Spot herkese açık piyasa verisini doğrulamak.
-2. Teknik analiz motoru ile veri kalitesi ve gecikme kontrollerini eklemek.
-3. Haber/olay kaynaklarını lisans ve kaynak gösterimi gözeterek bağlamak.
-4. Sinyal açıklamaları, geçmiş performans ölçümü ve paper trading eklemek.
-5. Sürekli çalışan barındırma, Telegram bildirimleri ve kullanıcı hesabı/abonelik katmanını tasarlamak.
-6. Bitget hesap bağlantısını önce salt-okunur yapmak; canlı işlem seçeneğini ayrı denetim ve açık onaydan önce kapalı tutmak.
-
-## Uyarı
-
-Bu yazılım deneysel bir üründür. Veriler eksik veya gecikmeli olabilir; gösterilen analizler tek başına finansal karar vermek için yeterli değildir. Kullanım, mevzuat, veri lisansları ve güvenlik incelemesi ayrıca ele alınmalıdır.
+Gerçek işlem kodu bu sürümde yoktur; `TRADING_MODE` paper olarak kalır. API anahtarlarını sohbet mesajlarına, kaynak koda veya loglara koymayın. Gerçek para özelliği; ayrı güvenlik incelemesi, paper trading ve açık kullanıcı onayı olmadan etkinleştirilmeyecektir. İleriki çalışmalar; sinyal performans ölçümü, temel analiz, daha geniş resmî olay kaynakları, haber sınıflandırma, sanal portföy ve ayrı güvenlik incelemesidir.

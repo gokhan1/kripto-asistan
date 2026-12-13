@@ -1,7 +1,7 @@
 """Telegram long-polling responder for the Kripto Asistanı MVP.
 
-This process only answers informational commands. It does not trade, connect
-to an exchange, or provide market signals.
+The bot provides read-only prices, technical signals, and RSS headlines. It
+does not connect a user's exchange account or place trades.
 """
 from __future__ import annotations
 
@@ -20,6 +20,19 @@ import urllib.parse
 import urllib.request
 from typing import Any
 
+try:
+    from . import market_intelligence
+except ImportError:  # Supports direct execution by the GitHub Actions workflow.
+    import market_intelligence
+
+fetch_bitget_candles = market_intelligence.fetch_bitget_candles
+analyze_candles = market_intelligence.analyze_candles
+render_signal = market_intelligence.render_signal
+fetch_airdrop_articles = market_intelligence.fetch_airdrop_articles
+render_airdrop_news = market_intelligence.render_airdrop_news
+MarketDataUnavailable = market_intelligence.MarketDataUnavailable
+NewsUnavailable = market_intelligence.NewsUnavailable
+
 TOKEN = os.environ.get("TELEGRAM_BOT_TOKEN", "").strip()
 STATE_PATH = os.environ.get("BOT_STATE_PATH", "/tmp/kripto-asistani-telegram-state.sqlite3")
 API_TIMEOUT_SECONDS = 40
@@ -35,88 +48,90 @@ LANGUAGES = {
 
 TEXT = {
     "tr": {
-        "help": "Kripto Asistanı başlangıç botu çalışıyor.\n\nKomutlar:\n/start — Başlangıç\n/help — Yardım\n/language — Dil seç\n/status — Bot ve özellik durumu\n/profit — Kâr verisi durumu\n/stop — İşlem motoru durumu\n/cancel_open_order — Açık emir durumu\n\nNot: Piyasa analizi, sinyal üretimi ve Bitget işlemleri henüz bu sürümde etkin değil.",
+        "help": "Kripto Asistanı botu çalışıyor.\n\nKomutlar:\n/start — Başlangıç\n/help — Yardım\n/language — Dil seç\n/status — Bot ve özellik durumu\n/profit — Kâr verisi durumu\n/stop — İşlem motoru durumu\n/cancel_open_order — Açık emir durumu\n\nSinyaller teknik gösterge temellidir; emir gönderimi ve gerçek işlem kapalıdır.",
         "choose_language": "Bu sohbet için dili seçin:",
         "language_saved": "Dil {language} olarak ayarlandı. Bu sohbetteki bot yanıtları seçilen dilde devam edecek.",
         "unknown_language": "Bu dil desteklenmiyor. Desteklenen diller: Türkçe, English, Español, Deutsch, Русский, العربية. /language yazıp listeden seçin.",
-        "status": "Telegram dinleyicisi aktif ve mesajlara yanıt veriyor.\nBorsa bağlantısı: yok.\nCanlı işlem: kapalı; bu bot emir göndermez.\nPiyasa analizi ve haber taraması: henüz etkin değil.\n\nKomutlar için /help yazın.",
+        "status": "Telegram dinleyicisi aktif ve mesajlara yanıt veriyor.\nBorsa hesap bağlantısı: yok.\nCanlı işlem: kapalı; bu bot emir göndermez.\nTeknik sinyaller ve kaynak bağlantılı airdrop haberleri komutla kullanılabilir.\n\nKomutlar için /help yazın.",
         "profit": "Henüz işlem kaydı veya kâr/zarar hesaplayıcısı bağlı değil; bu nedenle kâr verisi bulunmuyor.",
         "stop": "Aktif bir işlem motoru veya canlı emir bulunmuyor. Gerçek işlemler bu sürümde kapalıdır.",
         "cancel": "Borsaya bağlı açık emir bulunmuyor; bu bot şu anda emir gönderemez veya iptal edemez.",
         "unknown_command": "Bu komut henüz desteklenmiyor. Kullanılabilir komutlar için /help yazın.",
-        "generic": "Mesajınızı aldım. Bu ilk sürüm yalnızca temel Telegram komutlarını yanıtlıyor; piyasa analizi ve sohbet özellikleri henüz etkin değil. Komutlar için /help yazın.",
+        "generic": "Mesajınızı aldım. Serbest biçimli yapay zekâ sohbeti bu sürümde etkin değil. Kullanılabilir komutlar için /help yazın.",
         "callback_ack": "Dil güncellendi",
     },
     "en": {
-        "help": "The Kripto Asistanı starter bot is running.\n\nCommands:\n/start — Start\n/help — Help\n/language — Choose language\n/status — Bot and feature status\n/profit — Profit data status\n/stop — Trading engine status\n/cancel_open_order — Open order status\n\nNote: Market analysis, signals, and Bitget trading are not enabled in this version.",
+        "help": "The Kripto Asistanı bot is running.\n\nCommands:\n/start — Start\n/help — Help\n/language — Choose language\n/status — Bot and feature status\n/profit — Profit data status\n/stop — Trading engine status\n/cancel_open_order — Open order status\n\nSignals use technical indicators; order placement and live trading are disabled.",
         "choose_language": "Choose the language for this chat:",
         "language_saved": "Language set to {language}. Bot replies in this chat will continue in the selected language.",
         "unknown_language": "That language is not supported. Available: Türkçe, English, Español, Deutsch, Русский, العربية. Send /language and choose from the list.",
-        "status": "Telegram listener is active and replying.\nExchange connection: none.\nLive trading: off; this bot does not place orders.\nMarket analysis and news monitoring: not enabled yet.\n\nSend /help for commands.",
+        "status": "Telegram listener is active and replying.\nExchange account connection: none.\nLive trading: off; this bot does not place orders.\nTechnical signals and source-linked airdrop headlines are available on demand.\n\nSend /help for commands.",
         "profit": "No trade ledger or profit/loss calculator is connected yet, so profit data is unavailable.",
         "stop": "There is no active trading engine or live order. Real trading is disabled in this version.",
         "cancel": "No exchange order is connected; this bot cannot place or cancel orders at this time.",
         "unknown_command": "That command is not supported yet. Send /help for available commands.",
-        "generic": "I received your message. This first version only replies to basic Telegram commands; market analysis and open-ended chat are not enabled yet. Send /help for commands.",
+        "generic": "I received your message. Open-ended AI chat is not enabled in this version. Send /help for available commands.",
         "callback_ack": "Language updated",
     },
     "es": {
-        "help": "El bot inicial de Kripto Asistanı está funcionando.\n\nComandos:\n/start — Inicio\n/help — Ayuda\n/language — Elegir idioma\n/status — Estado del bot y funciones\n/profit — Estado de los datos de ganancias\n/stop — Estado del motor de operaciones\n/cancel_open_order — Estado de órdenes abiertas\n\nNota: El análisis de mercado, las señales y las operaciones en Bitget aún no están habilitados.",
+        "help": "El bot de Kripto Asistanı está funcionando.\n\nComandos:\n/start — Inicio\n/help — Ayuda\n/language — Elegir idioma\n/status — Estado del bot y funciones\n/profit — Estado de los datos de ganancias\n/stop — Estado del motor de operaciones\n/cancel_open_order — Estado de órdenes abiertas\n\nLas señales usan indicadores técnicos; las órdenes y operaciones reales están desactivadas.",
         "choose_language": "Elige el idioma de este chat:",
         "language_saved": "Idioma configurado en {language}. Las respuestas del bot en este chat continuarán en el idioma seleccionado.",
         "unknown_language": "Ese idioma no está disponible. Opciones: Türkçe, English, Español, Deutsch, Русский, العربية. Envía /language y elige de la lista.",
-        "status": "El listener de Telegram está activo y responde.\nConexión con exchange: ninguna.\nOperaciones reales: desactivadas; este bot no envía órdenes.\nAnálisis de mercado y noticias: aún no habilitados.\n\nEnvía /help para ver los comandos.",
+        "status": "El listener de Telegram está activo y responde.\nConexión de cuenta de exchange: ninguna.\nOperaciones reales: desactivadas; este bot no envía órdenes.\nHay señales técnicas y titulares de airdrops con fuentes disponibles bajo demanda.\n\nEnvía /help para ver los comandos.",
         "profit": "Aún no hay un registro de operaciones ni una calculadora de pérdidas y ganancias conectados; no hay datos de beneficio.",
         "stop": "No hay ningún motor de operaciones activo ni órdenes reales. Las operaciones reales están desactivadas en esta versión.",
         "cancel": "No hay órdenes conectadas a un exchange; este bot no puede enviar ni cancelar órdenes por ahora.",
         "unknown_command": "Ese comando aún no está disponible. Envía /help para ver los comandos.",
-        "generic": "He recibido tu mensaje. Esta primera versión solo responde a comandos básicos de Telegram; el análisis de mercado y el chat abierto aún no están habilitados. Envía /help para ver los comandos.",
+        "generic": "He recibido tu mensaje. El chat abierto con IA no está habilitado en esta versión. Envía /help para ver los comandos disponibles.",
         "callback_ack": "Idioma actualizado",
     },
     "de": {
-        "help": "Der Kripto-Asistanı-Basisbot läuft.\n\nBefehle:\n/start — Start\n/help — Hilfe\n/language — Sprache wählen\n/status — Bot- und Funktionsstatus\n/profit — Status der Gewinndaten\n/stop — Status der Handelsfunktion\n/cancel_open_order — Status offener Orders\n\nHinweis: Marktanalyse, Signale und Bitget-Handel sind in dieser Version noch nicht aktiviert.",
+        "help": "Der Kripto-Asistanı-Bot läuft.\n\nBefehle:\n/start — Start\n/help — Hilfe\n/language — Sprache wählen\n/status — Bot- und Funktionsstatus\n/profit — Status der Gewinndaten\n/stop — Status der Handelsfunktion\n/cancel_open_order — Status offener Orders\n\nSignale beruhen auf Indikatoren; Orders und Live-Handel sind deaktiviert.",
         "choose_language": "Wähle die Sprache für diesen Chat:",
         "language_saved": "Sprache auf {language} eingestellt. Bot-Antworten in diesem Chat werden in der gewählten Sprache fortgesetzt.",
         "unknown_language": "Diese Sprache wird nicht unterstützt. Verfügbar: Türkçe, English, Español, Deutsch, Русский, العربية. Sende /language und wähle aus der Liste.",
-        "status": "Der Telegram-Listener ist aktiv und antwortet.\nBörsenverbindung: keine.\nLive-Handel: deaktiviert; dieser Bot sendet keine Orders.\nMarktanalyse und Nachrichtenüberwachung: noch nicht aktiviert.\n\nSende /help für Befehle.",
+        "status": "Der Telegram-Listener ist aktiv und antwortet.\nBörsenkonto nicht verbunden.\nLive-Handel: deaktiviert; dieser Bot sendet keine Orders.\nTechnische Signale und verlinkte Airdrop-Schlagzeilen sind auf Anfrage verfügbar.\n\nSende /help für Befehle.",
         "profit": "Es ist noch kein Handelsbuch und kein Gewinn-/Verlustrechner verbunden; daher sind keine Gewinndaten verfügbar.",
         "stop": "Es gibt keine aktive Handelsfunktion und keine Live-Order. Echter Handel ist in dieser Version deaktiviert.",
         "cancel": "Es ist keine Börsenorder verbunden; dieser Bot kann derzeit keine Orders senden oder stornieren.",
         "unknown_command": "Dieser Befehl wird noch nicht unterstützt. Sende /help für verfügbare Befehle.",
-        "generic": "Ich habe deine Nachricht erhalten. Diese erste Version beantwortet nur grundlegende Telegram-Befehle; Marktanalyse und freier Chat sind noch nicht aktiviert. Sende /help für Befehle.",
+        "generic": "Ich habe deine Nachricht erhalten. Freier KI-Chat ist in dieser Version nicht aktiviert. Sende /help für verfügbare Befehle.",
         "callback_ack": "Sprache aktualisiert",
     },
     "ru": {
-        "help": "Стартовый бот Kripto Asistanı работает.\n\nКоманды:\n/start — Начало\n/help — Помощь\n/language — Выбрать язык\n/status — Состояние бота и функций\n/profit — Данные о прибыли\n/stop — Состояние торгового движка\n/cancel_open_order — Состояние открытых ордеров\n\nПримечание: анализ рынка, сигналы и торговля на Bitget в этой версии пока не включены.",
+        "help": "Бот Kripto Asistanı работает.\n\nКоманды:\n/start — Начало\n/help — Помощь\n/language — Выбрать язык\n/status — Состояние бота и функций\n/profit — Данные о прибыли\n/stop — Состояние торгового движка\n/cancel_open_order — Состояние открытых ордеров\n\nСигналы основаны на индикаторах; отправка ордеров и реальная торговля отключены.",
         "choose_language": "Выберите язык для этого чата:",
         "language_saved": "Язык установлен: {language}. Ответы бота в этом чате будут продолжаться на выбранном языке.",
         "unknown_language": "Этот язык не поддерживается. Доступны: Türkçe, English, Español, Deutsch, Русский, العربية. Отправьте /language и выберите язык из списка.",
-        "status": "Слушатель Telegram активен и отвечает.\nПодключение к бирже: нет.\nРеальная торговля: выключена; бот не отправляет ордера.\nАнализ рынка и мониторинг новостей: пока не включены.\n\nОтправьте /help для списка команд.",
+        "status": "Слушатель Telegram активен и отвечает.\nАккаунт биржи не подключён.\nРеальная торговля выключена; бот не отправляет ордера.\nТехнические сигналы и новости об airdrop со ссылками доступны по запросу.\n\nОтправьте /help для списка команд.",
         "profit": "Журнал сделок и калькулятор прибыли/убытка пока не подключены; данных о прибыли нет.",
         "stop": "Активного торгового движка или реальных ордеров нет. Реальная торговля в этой версии отключена.",
         "cancel": "Ордера на бирже не подключены; сейчас бот не может размещать или отменять ордера.",
         "unknown_command": "Эта команда пока не поддерживается. Отправьте /help для списка доступных команд.",
-        "generic": "Я получил ваше сообщение. Эта первая версия отвечает только на базовые команды Telegram; анализ рынка и свободный чат пока не включены. Отправьте /help для списка команд.",
+        "generic": "Я получил ваше сообщение. Свободный ИИ-чат в этой версии не включён. Отправьте /help для списка команд.",
         "callback_ack": "Язык обновлён",
     },
     "ar": {
-        "help": "بوت Kripto Asistanı الأولي يعمل.\n\nالأوامر:\n/start — بدء\n/help — المساعدة\n/language — اختيار اللغة\n/status — حالة البوت والميزات\n/profit — حالة بيانات الأرباح\n/stop — حالة محرك التداول\n/cancel_open_order — حالة الأوامر المفتوحة\n\nملاحظة: تحليل السوق والإشارات والتداول عبر Bitget غير مفعّلة في هذا الإصدار بعد.",
+        "help": "بوت Kripto Asistanı يعمل.\n\nالأوامر:\n/start — بدء\n/help — المساعدة\n/language — اختيار اللغة\n/status — حالة البوت والميزات\n/profit — حالة بيانات الأرباح\n/stop — حالة محرك التداول\n/cancel_open_order — حالة الأوامر المفتوحة\n\nالإشارات مبنية على مؤشرات فنية؛ إرسال الأوامر والتداول الحقيقي معطّلان.",
         "choose_language": "اختر لغة هذه المحادثة:",
         "language_saved": "تم ضبط اللغة على {language}. ستستمر ردود البوت في هذه المحادثة باللغة المحددة.",
         "unknown_language": "هذه اللغة غير مدعومة. اللغات المتاحة: Türkçe, English, Español, Deutsch, Русский, العربية. أرسل /language واختر من القائمة.",
-        "status": "مستمع Telegram نشط ويرد على الرسائل.\nالاتصال بالبورصة: غير متصل.\nالتداول الحقيقي: متوقف؛ هذا البوت لا يرسل أوامر.\nتحليل السوق ومتابعة الأخبار: غير مفعّلين بعد.\n\nأرسل /help لعرض الأوامر.",
+        "status": "مستمع Telegram نشط ويرد على الرسائل.\nحساب البورصة غير متصل.\nالتداول الحقيقي متوقف؛ هذا البوت لا يرسل أوامر.\nالإشارات الفنية وعناوين أخبار الإسقاطات مع مصادر متاحة عند الطلب.\n\nأرسل /help لعرض الأوامر.",
         "profit": "لم يتم ربط سجل تداول أو حاسبة ربح/خسارة بعد؛ لذلك لا تتوفر بيانات الأرباح.",
         "stop": "لا يوجد محرك تداول نشط أو أوامر حقيقية. التداول الحقيقي معطّل في هذا الإصدار.",
         "cancel": "لا توجد أوامر مرتبطة ببورصة؛ لا يستطيع هذا البوت حالياً إرسال الأوامر أو إلغاءها.",
         "unknown_command": "هذا الأمر غير مدعوم بعد. أرسل /help لعرض الأوامر المتاحة.",
-        "generic": "وصلتني رسالتك. هذا الإصدار الأول يجيب فقط عن أوامر Telegram الأساسية؛ تحليل السوق والمحادثة المفتوحة غير مفعّلين بعد. أرسل /help لعرض الأوامر.",
+        "generic": "وصلتني رسالتك. المحادثة المفتوحة بالذكاء الاصطناعي غير مفعّلة في هذا الإصدار. أرسل /help لعرض الأوامر المتاحة.",
         "callback_ack": "تم تحديث اللغة",
     },
 }
 
 DATA_TEXT = {
     "tr": {
-        "commands": "/price [coin] — Bitget Spot fiyatı\n/market — BTC, ETH ve SOL özeti",
+        "commands": "/price [coin] — Bitget Spot fiyatı\n/market — BTC, ETH ve SOL özeti\n/signal [coin] — 1 saatlik teknik sinyal\n/airdrops — Airdrop ile ilgili son haberler",
+        "signal_usage": "Kullanım: /signal BTC veya /signal BTCUSDT. Varsayılan: BTCUSDT.",
+        "airdrops_usage": "Kullanım: /airdrops (ek parametre gerekmez).",
         "price_usage": "Kullanım: /price BTC veya /price BTCUSDT. Varsayılan parite BTCUSDT.",
         "price_not_found": "{symbol} için Bitget Spot paritesi bulunamadı.",
         "price_unavailable": "Bitget Spot fiyat verisine şu anda ulaşılamıyor.",
@@ -124,10 +139,12 @@ DATA_TEXT = {
         "market_header": "Bitget Spot canlı piyasa özeti\nVeri zamanı: {time} UTC\n{lines}",
         "market_line": "{symbol}: {last} ({change} / 24s)",
         "market_unavailable": "Bitget Spot piyasa verisi şu anda alınamıyor.",
-        "prices_available": "Canlı Spot fiyatı için /price veya /market kullanın.",
+        "prices_available": "Fiyat: /price veya /market. Teknik sinyal: /signal. Airdrop haberleri: /airdrops.",
     },
     "en": {
-        "commands": "/price [coin] — Bitget Spot price\n/market — BTC, ETH, and SOL snapshot",
+        "commands": "/price [coin] — Bitget Spot price\n/market — BTC, ETH, and SOL snapshot\n/signal [coin] — 1-hour technical signal\n/airdrops — Latest airdrop-related news",
+        "signal_usage": "Usage: /signal BTC or /signal BTCUSDT. Default: BTCUSDT.",
+        "airdrops_usage": "Usage: /airdrops (no arguments needed).",
         "price_usage": "Usage: /price BTC or /price BTCUSDT. Default pair: BTCUSDT.",
         "price_not_found": "No Bitget Spot pair was found for {symbol}.",
         "price_unavailable": "Bitget Spot price data is temporarily unavailable.",
@@ -135,10 +152,12 @@ DATA_TEXT = {
         "market_header": "Bitget Spot live market snapshot\nData time: {time} UTC\n{lines}",
         "market_line": "{symbol}: {last} ({change} / 24h)",
         "market_unavailable": "Bitget Spot market data is temporarily unavailable.",
-        "prices_available": "Use /price or /market for live Spot prices.",
+        "prices_available": "Prices: /price or /market. Technical signal: /signal. Airdrop news: /airdrops.",
     },
     "es": {
-        "commands": "/price [coin] — Precio Spot de Bitget\n/market — Resumen de BTC, ETH y SOL",
+        "commands": "/price [coin] — Precio Spot de Bitget\n/market — Resumen de BTC, ETH y SOL\n/signal [coin] — Señal técnica de 1 hora\n/airdrops — Noticias recientes de airdrops",
+        "signal_usage": "Uso: /signal BTC o /signal BTCUSDT. Predeterminado: BTCUSDT.",
+        "airdrops_usage": "Uso: /airdrops (sin argumentos).",
         "price_usage": "Uso: /price BTC o /price BTCUSDT. Par predeterminado: BTCUSDT.",
         "price_not_found": "No se encontró un par Spot de Bitget para {symbol}.",
         "price_unavailable": "Los datos de precios Spot de Bitget no están disponibles temporalmente.",
@@ -146,10 +165,12 @@ DATA_TEXT = {
         "market_header": "Resumen del mercado Spot de Bitget\nHora de datos: {time} UTC\n{lines}",
         "market_line": "{symbol}: {last} ({change} / 24 h)",
         "market_unavailable": "Los datos del mercado Spot de Bitget no están disponibles temporalmente.",
-        "prices_available": "Usa /price o /market para consultar precios Spot en vivo.",
+        "prices_available": "Precios: /price o /market. Señal técnica: /signal. Noticias de airdrops: /airdrops.",
     },
     "de": {
-        "commands": "/price [coin] — Bitget-Spotkurs\n/market — Übersicht für BTC, ETH und SOL",
+        "commands": "/price [coin] — Bitget-Spotkurs\n/market — Übersicht für BTC, ETH und SOL\n/signal [coin] — Technisches 1-Stunden-Signal\n/airdrops — Aktuelle Airdrop-Nachrichten",
+        "signal_usage": "Verwendung: /signal BTC oder /signal BTCUSDT. Standard: BTCUSDT.",
+        "airdrops_usage": "Verwendung: /airdrops (keine Argumente).",
         "price_usage": "Verwendung: /price BTC oder /price BTCUSDT. Standardpaar: BTCUSDT.",
         "price_not_found": "Für {symbol} wurde kein Bitget-Spotpaar gefunden.",
         "price_unavailable": "Bitget-Spotkursdaten sind momentan nicht verfügbar.",
@@ -157,10 +178,12 @@ DATA_TEXT = {
         "market_header": "Bitget Spot Marktübersicht\nDatenzeit: {time} UTC\n{lines}",
         "market_line": "{symbol}: {last} ({change} / 24 Std.)",
         "market_unavailable": "Bitget-Spotmarktdaten sind momentan nicht verfügbar.",
-        "prices_available": "Nutze /price oder /market für aktuelle Spotkurse.",
+        "prices_available": "Kurse: /price oder /market. Technisches Signal: /signal. Airdrop-Nachrichten: /airdrops.",
     },
     "ru": {
-        "commands": "/price [coin] — цена Bitget Spot\n/market — сводка BTC, ETH и SOL",
+        "commands": "/price [coin] — цена Bitget Spot\n/market — сводка BTC, ETH и SOL\n/signal [coin] — технический сигнал на 1 час\n/airdrops — последние новости об airdrop",
+        "signal_usage": "Формат: /signal BTC или /signal BTCUSDT. По умолчанию: BTCUSDT.",
+        "airdrops_usage": "Формат: /airdrops (без аргументов).",
         "price_usage": "Формат: /price BTC или /price BTCUSDT. Пара по умолчанию: BTCUSDT.",
         "price_not_found": "Пара Bitget Spot для {symbol} не найдена.",
         "price_unavailable": "Данные о цене Bitget Spot временно недоступны.",
@@ -168,10 +191,12 @@ DATA_TEXT = {
         "market_header": "Сводка рынка Bitget Spot\nВремя данных: {time} UTC\n{lines}",
         "market_line": "{symbol}: {last} ({change} / 24 ч)",
         "market_unavailable": "Данные рынка Bitget Spot временно недоступны.",
-        "prices_available": "Используйте /price или /market для текущих цен Spot.",
+        "prices_available": "Цены: /price или /market. Технический сигнал: /signal. Новости об airdrop: /airdrops.",
     },
     "ar": {
-        "commands": "/price [coin] — سعر Bitget Spot\n/market — ملخص BTC وETH وSOL",
+        "commands": "/price [coin] — سعر Bitget Spot\n/market — ملخص BTC وETH وSOL\n/signal [coin] — إشارة فنية لمدة ساعة\n/airdrops — أحدث أخبار الإسقاطات المجانية",
+        "signal_usage": "الاستخدام: /signal BTC أو /signal BTCUSDT. الافتراضي: BTCUSDT.",
+        "airdrops_usage": "الاستخدام: /airdrops (لا حاجة إلى معاملات).",
         "price_usage": "الاستخدام: /price BTC أو /price BTCUSDT. الزوج الافتراضي: BTCUSDT.",
         "price_not_found": "لم يتم العثور على زوج Bitget Spot لـ {symbol}.",
         "price_unavailable": "بيانات أسعار Bitget Spot غير متاحة مؤقتاً.",
@@ -179,7 +204,7 @@ DATA_TEXT = {
         "market_header": "ملخص سوق Bitget Spot المباشر\nوقت البيانات: {time} UTC\n{lines}",
         "market_line": "{symbol}: {last} ({change} / 24 ساعة)",
         "market_unavailable": "بيانات سوق Bitget Spot غير متاحة مؤقتاً.",
-        "prices_available": "استخدم /price أو /market لعرض أسعار Spot المباشرة.",
+        "prices_available": "الأسعار: /price أو /market. الإشارة الفنية: /signal. أخبار الإسقاطات: /airdrops.",
     },
 }
 
@@ -243,7 +268,9 @@ def normalize_symbol(value: str) -> str | None:
     symbol = value.strip().upper()
     if not re.fullmatch(r"[A-Z0-9]{2,20}", symbol):
         return None
-    if not symbol.endswith(("USDT", "USDC", "BTC", "ETH", "EUR")):
+    if symbol in {"BTC", "ETH", "USDC", "USDT", "EUR"}:
+        symbol += "USDT"
+    elif not symbol.endswith(("USDT", "USDC", "BTC", "ETH", "EUR")):
         symbol += "USDT"
     return symbol
 
@@ -488,6 +515,39 @@ def process_update(update: dict[str, Any]) -> None:
         send_message(chat_id, render_market_snapshot(tickers, language))
         return
 
+    if command == "/signal":
+        phrases = DATA_TEXT[language]
+        if len(args) > 1:
+            send_message(chat_id, phrases["signal_usage"])
+            return
+        symbol = normalize_symbol(args[0] if args else "BTCUSDT")
+        if not symbol:
+            send_message(chat_id, phrases["signal_usage"])
+            return
+        try:
+            rows = fetch_bitget_candles(symbol)
+            signal = analyze_candles(rows, symbol)
+        except (urllib.error.URLError, TimeoutError, ConnectionError, MarketDataUnavailable, ValueError, OSError):
+            send_message(
+                chat_id,
+                market_intelligence.SIGNAL_TEXT[language]["unavailable"].format(symbol=symbol),
+            )
+            return
+        send_message(chat_id, render_signal(signal, language))
+        return
+
+    if command == "/airdrops":
+        if args:
+            send_message(chat_id, DATA_TEXT[language]["airdrops_usage"])
+            return
+        try:
+            articles, live_sources = fetch_airdrop_articles()
+        except (NewsUnavailable, urllib.error.URLError, TimeoutError, ConnectionError, ValueError, OSError):
+            send_message(chat_id, market_intelligence.AIRDROP_TEXT[language]["unavailable"])
+            return
+        send_message(chat_id, render_airdrop_news(articles, live_sources, language))
+        return
+
     send_message(chat_id, response_for(text, language))
 
 
@@ -515,6 +575,8 @@ def main() -> int:
             {"command": "language", "description": "Yanıt dilini seç"},
             {"command": "price", "description": "Bitget Spot fiyatını göster"},
             {"command": "market", "description": "BTC, ETH ve SOL piyasa özeti"},
+            {"command": "signal", "description": "1 saatlik teknik sinyal"},
+            {"command": "airdrops", "description": "Airdrop haber başlıkları"},
             {"command": "status", "description": "Bot ve özellik durumu"},
             {"command": "profit", "description": "Kâr verisi durumu"},
             {"command": "stop", "description": "İşlem motoru durumu"},
