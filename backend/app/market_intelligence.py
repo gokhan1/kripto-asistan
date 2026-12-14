@@ -16,10 +16,16 @@ import xml.etree.ElementTree as ET
 
 BITGET_CANDLES_URL = "https://api.bitget.com/api/v2/spot/market/candles"
 MEXC_CANDLES_URL = "https://api.mexc.com/api/v3/klines"
+TIMEFRAME_SPECS = {
+    "1h": {"duration_ms": 60 * 60 * 1000, "bitget": "1h", "mexc": "60m"},
+    "4h": {"duration_ms": 4 * 60 * 60 * 1000, "bitget": "4h", "mexc": "4h"},
+    "1d": {"duration_ms": 24 * 60 * 60 * 1000, "bitget": "1day", "mexc": "1d"},
+    "1w": {"duration_ms": 7 * 24 * 60 * 60 * 1000, "bitget": "1week", "mexc": "1W"},
+}
 CANDLE_INTERVAL = "1h"
-CANDLE_MS = 60 * 60 * 1000
+CANDLE_MS = TIMEFRAME_SPECS[CANDLE_INTERVAL]["duration_ms"]
 CANDLE_LIMIT = 120
-MAX_CANDLE_AGE_MS = 2 * CANDLE_MS
+TIMEFRAME_ORDER = tuple(TIMEFRAME_SPECS)
 MAX_RSS_AGE = timedelta(hours=72)
 MAX_ARTICLE_AGE = timedelta(days=90)
 MAX_RSS_BYTES = 1_500_000
@@ -152,9 +158,9 @@ SIGNAL_CARD_TEXT = {
         "targets_bear": "Aşağı yön izleme seviyeleri (Spot'ta kısa satış/take-profit talimatı değildir):",
         "neutral_levels": "Yönlü kurulum yeterince belirgin değil; alış, stop ve hedef seviyeleri üretilmedi.",
         "formula": "Formül: stop mesafesi 1,5 × ATR14; R = giriş-stop mesafesi; hedefler 1R, 2R, 3R, 4R, 5R. Ücret, spread, kayma ve parite fiyat adımı dahil değildir.",
-        "timestamp": "Veri zamanı: {time} UTC | Kaynak: {exchange} Spot, 1h tamamlanmış mumlar.",
+        "timestamp": "Veri zamanı: {time} UTC | Kaynak: {exchange} Spot, tamamlanmış {interval} mumlar.",
         "score_warning": "Güç etiketi yalnızca göstergelerin aynı yöndeki uyumudur; başarı olasılığı değildir. Tek borsa/teknik veri, temel analiz veya emir defteri yoktur. Seviyeler senaryodur; bot emir göndermez ve zarar riski sürer.",
-        "unavailable": "{exchange} Spot'ta {symbol} için yeterli, güncel ve tamamlanmış 1 saatlik mum verisi alınamadı; sinyal ve seviyeler üretilmedi.",
+        "unavailable": "{exchange} Spot'ta {symbol} için yeterli, güncel ve tamamlanmış {interval} mum verisi alınamadı; sinyal ve seviyeler üretilmedi.",
     },
     "en": {
         "title": "{exchange} Spot technical view | {symbol}",
@@ -170,9 +176,9 @@ SIGNAL_CARD_TEXT = {
         "targets_bear": "Downside watch levels (not Spot short-sale/take-profit instructions):",
         "neutral_levels": "No sufficiently directional setup; entry, stop and targets were not generated.",
         "formula": "Formula: stop distance = 1.5 × ATR14; R = entry-to-stop distance; targets = 1R, 2R, 3R, 4R, 5R. Fees, spread, slippage and tick size are excluded.",
-        "timestamp": "Data time: {time} UTC | Source: {exchange} Spot, completed 1h candles.",
+        "timestamp": "Data time: {time} UTC | Source: {exchange} Spot, completed {interval} candles.",
         "score_warning": "The strength label measures indicator alignment, not probability of success. Single-venue technical data only; no fundamentals or order book. Levels are scenarios; the bot places no orders and losses remain possible.",
-        "unavailable": "Could not retrieve enough fresh, completed 1-hour candles for {symbol} on {exchange} Spot; no signal or levels were generated.",
+        "unavailable": "Could not retrieve enough fresh, completed {interval} candles for {symbol} on {exchange} Spot; no signal or levels were generated.",
     },
     "es": {
         "title": "Vista técnica de {exchange} Spot | {symbol}",
@@ -188,9 +194,9 @@ SIGNAL_CARD_TEXT = {
         "targets_bear": "Niveles de seguimiento bajista (no son instrucciones de corto/take-profit Spot):",
         "neutral_levels": "No hay una configuración direccional suficiente; no se generaron entrada, stop ni objetivos.",
         "formula": "Fórmula: distancia del stop = 1,5 × ATR14; R = distancia entrada-stop; objetivos = 1R, 2R, 3R, 4R y 5R. Sin comisiones, spread, deslizamiento ni tick.",
-        "timestamp": "Hora de datos: {time} UTC | Fuente: {exchange} Spot, velas cerradas de 1 h.",
+        "timestamp": "Hora de datos: {time} UTC | Fuente: {exchange} Spot, velas cerradas de {interval}.",
         "score_warning": "La fuerza mide la alineación de indicadores, no la probabilidad de éxito. Solo datos técnicos de una plataforma; sin fundamentales ni libro de órdenes. Los niveles son escenarios; el bot no envía órdenes y existe riesgo de pérdida.",
-        "unavailable": "No se obtuvieron suficientes velas horarias recientes y cerradas para {symbol} en {exchange} Spot; no se generaron señales ni niveles.",
+        "unavailable": "No se obtuvieron suficientes velas recientes y cerradas de {interval} para {symbol} en {exchange} Spot; no se generaron señales ni niveles.",
     },
     "de": {
         "title": "Technische Übersicht {exchange} Spot | {symbol}",
@@ -206,9 +212,9 @@ SIGNAL_CARD_TEXT = {
         "targets_bear": "Abwärts-Beobachtungsniveaus (keine Spot-Short-/Take-Profit-Anweisung):",
         "neutral_levels": "Kein ausreichend gerichtetes Setup; Einstieg, Stop und Ziele wurden nicht berechnet.",
         "formula": "Formel: Stop-Abstand = 1,5 × ATR14; R = Abstand Einstieg-Stop; Ziele = 1R, 2R, 3R, 4R, 5R. Gebühren, Spread, Slippage und Tickgröße fehlen.",
-        "timestamp": "Datenzeit: {time} UTC | Quelle: {exchange} Spot, abgeschlossene 1h-Kerzen.",
+        "timestamp": "Datenzeit: {time} UTC | Quelle: {exchange} Spot, abgeschlossene {interval}-Kerzen.",
         "score_warning": "Die Stärke misst Indikator-Ausrichtung, nicht die Erfolgswahrscheinlichkeit. Nur technische Daten einer Börse; keine Fundamentaldaten oder Orderbuchdaten. Niveaus sind Szenarien; der Bot sendet keine Orders, Verluste bleiben möglich.",
-        "unavailable": "Für {symbol} auf {exchange} Spot konnten nicht genügend aktuelle, abgeschlossene Stundenkerzen abgerufen werden; keine Signale oder Niveaus erstellt.",
+        "unavailable": "Für {symbol} auf {exchange} Spot konnten nicht genügend aktuelle, abgeschlossene {interval}-Kerzen abgerufen werden; keine Signale oder Niveaus erstellt.",
     },
     "ru": {
         "title": "Технический обзор {exchange} Spot | {symbol}",
@@ -224,9 +230,9 @@ SIGNAL_CARD_TEXT = {
         "targets_bear": "Уровни наблюдения вниз (не инструкция для шорта/тейк-профита Spot):",
         "neutral_levels": "Нет достаточно выраженного направления; вход, стоп и цели не рассчитаны.",
         "formula": "Формула: расстояние стопа = 1,5 × ATR14; R = расстояние вход-стоп; цели = 1R, 2R, 3R, 4R, 5R. Комиссии, спред, проскальзывание и шаг цены не учтены.",
-        "timestamp": "Время данных: {time} UTC | Источник: {exchange} Spot, закрытые свечи 1h.",
+        "timestamp": "Время данных: {time} UTC | Источник: {exchange} Spot, закрытые свечи {interval}.",
         "score_warning": "Сила показывает согласованность индикаторов, а не вероятность успеха. Только технические данные одной биржи; без фундаментальных и биржевых стаканных данных. Уровни — сценарии; бот не отправляет ордера, убытки возможны.",
-        "unavailable": "Не удалось получить достаточно свежих закрытых часовых свечей для {symbol} на {exchange} Spot; сигналы и уровни не созданы.",
+        "unavailable": "Не удалось получить достаточно свежих закрытых свечей {interval} для {symbol} на {exchange} Spot; сигналы и уровни не созданы.",
     },
     "ar": {
         "title": "التحليل الفني لـ {exchange} Spot | {symbol}",
@@ -242,9 +248,108 @@ SIGNAL_CARD_TEXT = {
         "targets_bear": "مستويات مراقبة هبوطية (ليست تعليمات بيع على المكشوف/جني ربح في Spot):",
         "neutral_levels": "لا يوجد اتجاه واضح بما يكفي؛ لم يتم إنشاء دخول أو وقف أو أهداف.",
         "formula": "المعادلة: مسافة الوقف = 1.5 × ATR14؛ R = مسافة الدخول إلى الوقف؛ الأهداف = 1R و2R و3R و4R و5R. لا تشمل الرسوم أو السبريد أو الانزلاق أو خطوة السعر.",
-        "timestamp": "وقت البيانات: {time} UTC | المصدر: {exchange} Spot، شموع 1h مكتملة.",
+        "timestamp": "وقت البيانات: {time} UTC | المصدر: {exchange} Spot، شموع {interval} مكتملة.",
         "score_warning": "تقيس القوة توافق المؤشرات لا احتمال النجاح. بيانات فنية من منصة واحدة فقط؛ دون أساسيات أو دفتر أوامر. المستويات سيناريوهات؛ البوت لا يرسل أوامر والخسارة ممكنة.",
-        "unavailable": "تعذر جلب عدد كافٍ من شموع الساعة الحديثة والمكتملة لـ {symbol} على {exchange} Spot؛ لم تُنشأ إشارة أو مستويات.",
+        "unavailable": "تعذر جلب عدد كافٍ من شموع {interval} الحديثة والمكتملة لـ {symbol} على {exchange} Spot؛ لم تُنشأ إشارة أو مستويات.",
+    },
+}
+
+SIGNAL_GROUP_TEXT = {
+    "tr": {
+        "title": "{exchange} Spot | {symbol}",
+        "summary": "Zaman aralıkları (uyum özeti): {summary}",
+        "row": "{interval} | {category} | puan {score}/5",
+        "indicators": "Kapanış {close} {quote} · EMA20/50 {ema20}/{ema50} · RSI14 {rsi} · MACD {macd}/{macd_signal} · ATR14 {atr}",
+        "entry_bull": "Alış referansı: {price} {quote} (son kapanış; emir değildir)",
+        "entry_bear": "Referans fiyat: {price} {quote} (Spot kısa satış sinyali değildir)",
+        "stop_bull": "Stop-loss senaryosu: {price} {quote}",
+        "stop_bear": "Yukarı yön geçersizleşme seviyesi: {price} {quote}",
+        "targets_bull": "Beş satış senaryosu (1R–5R): {targets}",
+        "targets_bear": "Aşağı yön izleme seviyeleri (Spot satış talimatı değildir): {targets}",
+        "neutral": "Yönlü kurulum net değil; alış/stop/hedef seviyesi üretilmedi.",
+        "time": "Mum kapanışı: {time} UTC",
+        "unavailable": "{interval} | güncel ve yeterli mum verisi yok; sinyal üretilmedi.",
+        "warning": "Puan gösterge uyumudur, başarı olasılığı değildir. Seviyeler senaryodur; ücret/spread/kayma hariçtir. Bot emir göndermez; zarar riski vardır.",
+    },
+    "en": {
+        "title": "{exchange} Spot | {symbol}",
+        "summary": "Timeframes (alignment overview): {summary}",
+        "row": "{interval} | {category} | score {score}/5",
+        "indicators": "Close {close} {quote} · EMA20/50 {ema20}/{ema50} · RSI14 {rsi} · MACD {macd}/{macd_signal} · ATR14 {atr}",
+        "entry_bull": "Reference buy: {price} {quote} (last close; not an order)",
+        "entry_bear": "Reference price: {price} {quote} (not a Spot short signal)",
+        "stop_bull": "Stop-loss scenario: {price} {quote}",
+        "stop_bear": "Upside invalidation: {price} {quote}",
+        "targets_bull": "Five staged sell scenarios (1R–5R): {targets}",
+        "targets_bear": "Downside watch levels (not Spot sell instructions): {targets}",
+        "neutral": "No clear directional setup; no entry/stop/targets generated.",
+        "time": "Candle close: {time} UTC",
+        "unavailable": "{interval} | fresh/sufficient candles unavailable; no signal generated.",
+        "warning": "Score measures indicator alignment, not success probability. Levels are scenarios; fees/spread/slippage excluded. No orders are placed; losses remain possible.",
+    },
+    "es": {
+        "title": "Spot de {exchange} | {symbol}",
+        "summary": "Intervalos (resumen de alineación): {summary}",
+        "row": "{interval} | {category} | puntuación {score}/5",
+        "indicators": "Cierre {close} {quote} · EMA20/50 {ema20}/{ema50} · RSI14 {rsi} · MACD {macd}/{macd_signal} · ATR14 {atr}",
+        "entry_bull": "Compra de referencia: {price} {quote} (último cierre; no es una orden)",
+        "entry_bear": "Precio de referencia: {price} {quote} (no es señal de corto Spot)",
+        "stop_bull": "Escenario stop-loss: {price} {quote}",
+        "stop_bear": "Invalidación alcista: {price} {quote}",
+        "targets_bull": "Cinco escenarios de venta (1R–5R): {targets}",
+        "targets_bear": "Niveles de seguimiento bajista (no instrucciones Spot): {targets}",
+        "neutral": "Sin dirección clara; no se generaron entrada/stop/objetivos.",
+        "time": "Cierre de vela: {time} UTC",
+        "unavailable": "{interval} | velas recientes/ suficientes no disponibles; sin señal.",
+        "warning": "La puntuación mide alineación, no probabilidad de éxito. Escenarios sin comisiones/spread/deslizamiento. No se envían órdenes; hay riesgo de pérdida.",
+    },
+    "de": {
+        "title": "{exchange} Spot | {symbol}",
+        "summary": "Zeiträume (Ausrichtungsübersicht): {summary}",
+        "row": "{interval} | {category} | Wertung {score}/5",
+        "indicators": "Schluss {close} {quote} · EMA20/50 {ema20}/{ema50} · RSI14 {rsi} · MACD {macd}/{macd_signal} · ATR14 {atr}",
+        "entry_bull": "Referenzkauf: {price} {quote} (letzter Schluss; keine Order)",
+        "entry_bear": "Referenzpreis: {price} {quote} (kein Spot-Leerverkaufssignal)",
+        "stop_bull": "Stop-Loss-Szenario: {price} {quote}",
+        "stop_bear": "Aufwärts-Invalidierung: {price} {quote}",
+        "targets_bull": "Fünf Verkaufsszenarien (1R–5R): {targets}",
+        "targets_bear": "Abwärts-Beobachtungsniveaus (keine Spot-Anweisung): {targets}",
+        "neutral": "Keine klare Richtung; Einstieg/Stop/Ziele nicht erstellt.",
+        "time": "Kerzenschluss: {time} UTC",
+        "unavailable": "{interval} | keine aktuellen/ausreichenden Kerzen; kein Signal.",
+        "warning": "Die Wertung zeigt Indikator-Ausrichtung, keine Erfolgswahrscheinlichkeit. Szenarien ohne Gebühren/Spread/Slippage. Keine Orders; Verluste möglich.",
+    },
+    "ru": {
+        "title": "{exchange} Spot | {symbol}",
+        "summary": "Таймфреймы (сводка согласованности): {summary}",
+        "row": "{interval} | {category} | оценка {score}/5",
+        "indicators": "Закрытие {close} {quote} · EMA20/50 {ema20}/{ema50} · RSI14 {rsi} · MACD {macd}/{macd_signal} · ATR14 {atr}",
+        "entry_bull": "Ориентир покупки: {price} {quote} (последнее закрытие; не ордер)",
+        "entry_bear": "Ориентир цены: {price} {quote} (не сигнал на Spot-шорт)",
+        "stop_bull": "Сценарий стоп-лосса: {price} {quote}",
+        "stop_bear": "Отмена восходящего сценария: {price} {quote}",
+        "targets_bull": "Пять сценариев продажи (1R–5R): {targets}",
+        "targets_bear": "Уровни наблюдения вниз (не инструкция Spot): {targets}",
+        "neutral": "Нет ясного направления; вход/стоп/цели не рассчитаны.",
+        "time": "Закрытие свечи: {time} UTC",
+        "unavailable": "{interval} | свежих/достаточных свечей нет; сигнал не создан.",
+        "warning": "Оценка отражает согласованность индикаторов, а не вероятность успеха. Сценарии без комиссий/спреда/проскальзывания. Ордеров нет; убытки возможны.",
+    },
+    "ar": {
+        "title": "{exchange} Spot | {symbol}",
+        "summary": "الأطر الزمنية (ملخص التوافق): {summary}",
+        "row": "{interval} | {category} | التقييم {score}/5",
+        "indicators": "الإغلاق {close} {quote} · EMA20/50 {ema20}/{ema50} · RSI14 {rsi} · MACD {macd}/{macd_signal} · ATR14 {atr}",
+        "entry_bull": "سعر شراء مرجعي: {price} {quote} (آخر إغلاق؛ ليس أمراً)",
+        "entry_bear": "سعر مرجعي: {price} {quote} (ليس إشارة بيع قصير Spot)",
+        "stop_bull": "سيناريو وقف الخسارة: {price} {quote}",
+        "stop_bear": "إبطال السيناريو الصاعد: {price} {quote}",
+        "targets_bull": "خمسة سيناريوهات بيع (1R–5R): {targets}",
+        "targets_bear": "مستويات مراقبة هبوطية (ليست تعليمات Spot): {targets}",
+        "neutral": "لا اتجاه واضح؛ لم يتم إنشاء دخول/وقف/أهداف.",
+        "time": "إغلاق الشمعة: {time} UTC",
+        "unavailable": "{interval} | لا تتوفر شموع حديثة/كافية؛ لم تُنشأ إشارة.",
+        "warning": "التقييم يقيس توافق المؤشرات لا احتمال النجاح. السيناريوهات لا تشمل الرسوم أو السبريد أو الانزلاق. لا تُرسل أوامر؛ والخسارة ممكنة.",
     },
 }
 
@@ -354,20 +459,29 @@ def _macd(values: list[float]) -> tuple[list[float | None], list[float | None]]:
     return line, signal
 
 
-def fetch_market_candles(exchange: str, symbol: str, limit: int = CANDLE_LIMIT) -> list[list]:
+def fetch_market_candles(
+    exchange: str,
+    symbol: str,
+    limit: int = CANDLE_LIMIT,
+    interval: str = CANDLE_INTERVAL,
+) -> list[list]:
     exchange = exchange.lower()
+    interval = interval.lower()
+    if interval not in TIMEFRAME_SPECS:
+        raise MarketDataUnavailable("Unsupported candle interval")
+    venue_interval = TIMEFRAME_SPECS[interval][exchange] if exchange in {"bitget", "mexc"} else None
+    if venue_interval is None:
+        raise MarketDataUnavailable("Unsupported exchange")
     if exchange == "bitget":
         query = urllib.parse.urlencode(
-            {"symbol": symbol, "granularity": CANDLE_INTERVAL, "limit": min(limit, 1000)}
+            {"symbol": symbol, "granularity": venue_interval, "limit": min(limit, 1000)}
         )
         url = f"{BITGET_CANDLES_URL}?{query}"
-    elif exchange == "mexc":
+    else:
         query = urllib.parse.urlencode(
-            {"symbol": symbol, "interval": "60m", "limit": min(limit, 500)}
+            {"symbol": symbol, "interval": venue_interval, "limit": min(limit, 500)}
         )
         url = f"{MEXC_CANDLES_URL}?{query}"
-    else:
-        raise MarketDataUnavailable("Unsupported exchange")
 
     request = urllib.request.Request(
         url, headers={"Accept": "application/json", "User-Agent": USER_AGENT}
@@ -425,7 +539,12 @@ def analyze_candles(
     symbol: str,
     now_ms: int | None = None,
     exchange: str = "bitget",
+    interval: str = CANDLE_INTERVAL,
 ) -> MarketSignal:
+    interval = interval.lower()
+    if interval not in TIMEFRAME_SPECS:
+        raise MarketDataUnavailable("Unsupported candle interval")
+    interval_ms = TIMEFRAME_SPECS[interval]["duration_ms"]
     now_ms = int(time.time() * 1000) if now_ms is None else now_ms
     candles: dict[int, tuple[float, float, float]] = {}
     for row in rows:
@@ -447,17 +566,17 @@ def analyze_candles(
         (
             (open_ms, high, low, close)
             for open_ms, (high, low, close) in candles.items()
-            if open_ms + CANDLE_MS <= now_ms
+            if open_ms + interval_ms <= now_ms
         ),
         key=lambda item: item[0],
     )
     if len(closed) < 60:
         raise MarketDataUnavailable("Too few completed candles")
-    if any(closed[i][0] - closed[i - 1][0] > 3 * CANDLE_MS for i in range(1, len(closed))):
+    if any(closed[i][0] - closed[i - 1][0] > 3 * interval_ms for i in range(1, len(closed))):
         raise MarketDataUnavailable("Candle history contains a large gap")
 
     candle_open_ms, _, _, close = closed[-1]
-    if now_ms - (candle_open_ms + CANDLE_MS) > MAX_CANDLE_AGE_MS:
+    if now_ms - (candle_open_ms + interval_ms) > 2 * interval_ms:
         raise MarketDataUnavailable("Latest completed candle is stale")
 
     closes = [candle[3] for candle in closed]
@@ -518,6 +637,7 @@ def analyze_candles(
         stop_loss=stop_loss,
         targets=targets,
         candle_open_ms=candle_open_ms,
+        interval=interval,
     )
 
 
@@ -545,12 +665,14 @@ def render_signal(signal: MarketSignal, language: str) -> str:
         "",
     )
     quote_suffix = f" {quote}" if quote else ""
+    interval_ms = TIMEFRAME_SPECS[signal.interval]["duration_ms"]
     candle_time = datetime.fromtimestamp(
-        (signal.candle_open_ms + CANDLE_MS) / 1000, tz=timezone.utc
+        (signal.candle_open_ms + interval_ms) / 1000, tz=timezone.utc
     )
     values = {
         "exchange": "MEXC" if signal.exchange == "mexc" else "Bitget" if signal.exchange == "bitget" else signal.exchange,
         "symbol": signal.symbol,
+        "interval": signal.interval,
         "score": f"{signal.score:+d}",
         "close": _format_number(signal.close, language),
         "ema20": _format_number(signal.ema20, language),
@@ -601,6 +723,101 @@ def render_signal(signal: MarketSignal, language: str) -> str:
         lines.append(phrases["neutral_levels"])
 
     lines.extend((phrases["formula"], phrases["score_warning"]))
+    return "\n".join(lines)
+
+
+def render_signal_group(
+    symbol: str,
+    exchange: str,
+    intervals: tuple[str, ...] | list[str],
+    signals: dict[str, MarketSignal | None],
+    language: str,
+) -> str:
+    """Render an ordered multi-timeframe Spot view with one compact section per interval."""
+    phrases = SIGNAL_GROUP_TEXT.get(language, SIGNAL_GROUP_TEXT["tr"])
+    categories = SIGNAL_CARD_TEXT.get(language, SIGNAL_CARD_TEXT["tr"])["categories"]
+    exchange_name = "MEXC" if exchange == "mexc" else "Bitget"
+    quote = next(
+        (asset for asset in ("USDT", "USDC", "BTC", "ETH", "EUR") if symbol.endswith(asset)),
+        "",
+    )
+    quote_suffix = f" {quote}" if quote else ""
+    summary = []
+    for interval in intervals:
+        signal = signals.get(interval)
+        if signal is None:
+            summary.append(f"{interval}: —")
+        else:
+            summary.append(f"{interval}: {categories.get(signal.label, categories['neutral'])}")
+
+    lines = [
+        phrases["title"].format(exchange=exchange_name, symbol=symbol),
+        phrases["summary"].format(summary=" · ".join(summary)),
+    ]
+    for interval in intervals:
+        signal = signals.get(interval)
+        lines.append("──────────")
+        if signal is None:
+            lines.append(phrases["unavailable"].format(interval=interval))
+            continue
+
+        category = categories.get(signal.label, categories["neutral"])
+        lines.append(
+            phrases["row"].format(interval=interval, category=category, score=f"{signal.score:+d}")
+        )
+        lines.append(
+            phrases["indicators"].format(
+                close=_format_number(signal.close, language),
+                quote=quote,
+                ema20=_format_number(signal.ema20, language),
+                ema50=_format_number(signal.ema50, language),
+                rsi=_format_number(signal.rsi14, language, 2),
+                macd=_format_number(signal.macd, language),
+                macd_signal=_format_number(signal.macd_signal, language),
+                atr=_format_number(signal.atr14, language),
+            )
+        )
+        bullish = signal.label.endswith("_bull")
+        bearish = signal.label.endswith("_bear")
+        if bullish or bearish:
+            candle_time = datetime.fromtimestamp(
+                (signal.candle_open_ms + TIMEFRAME_SPECS[interval]["duration_ms"]) / 1000,
+                tz=timezone.utc,
+            ).strftime("%Y-%m-%d %H:%M")
+            lines.append(phrases["time"].format(time=candle_time))
+            if bullish:
+                lines.append(
+                    phrases["entry_bull"].format(
+                        price=_format_number(signal.close, language), quote=quote
+                    )
+                )
+                lines.append(
+                    phrases["stop_bull"].format(
+                        price=_format_number(signal.stop_loss, language), quote=quote_suffix
+                    )
+                )
+                target_phrase = phrases["targets_bull"]
+            else:
+                lines.append(
+                    phrases["entry_bear"].format(
+                        price=_format_number(signal.close, language), quote=quote
+                    )
+                )
+                lines.append(
+                    phrases["stop_bear"].format(
+                        price=_format_number(signal.stop_loss, language), quote=quote_suffix
+                    )
+                )
+                target_phrase = phrases["targets_bear"]
+            targets = " · ".join(
+                f"T{index}: {_format_number(target, language)}{quote_suffix}"
+                for index, target in enumerate(signal.targets, start=1)
+            )
+            lines.append(target_phrase.format(targets=targets))
+        else:
+            lines.append(phrases["neutral"])
+
+    lines.extend(("──────────", phrases["warning"]))
     return "\n".join(lines)
 
 

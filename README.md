@@ -1,6 +1,6 @@
 # Kripto Asistanı
 
-Telegram üzerinden Bitget Spot piyasa fiyatlarını, Bitget ve MEXC Spot için ayrı ayrı saatlik teknik senaryo kartlarını ve airdrop ile ilgili haber başlıklarını sunan başlangıç ürünü. Amaç, göstergeleri ve kaynakları görünür kılmak; senaryoları kesin al/sat talimatı gibi sunmamak ve gerçek işlem riskini azaltmaya yönelik kontrolleri ileride ayrı aşamalarda ele almaktır.
+Telegram üzerinden Bitget Spot piyasa fiyatlarını, Bitget ve MEXC Spot için ayrı ayrı 1h/4h/1d/1w teknik senaryo kartlarını ve airdrop ile ilgili haber başlıklarını sunan başlangıç ürünü. Amaç, göstergeleri ve kaynakları görünür kılmak; senaryoları kesin al/sat talimatı gibi sunmamak ve gerçek işlem riskini azaltmaya yönelik kontrolleri ileride ayrı aşamalarda ele almaktır.
 
 > **Risk notu:** Kripto varlıklarda zarar olasılığı ortadan kaldırılamaz. Bu proje kâr garantisi veya kişisel yatırım tavsiyesi sunmaz. Bot Bitget/MEXC hesabına bağlanmaz ve gerçek emir göndermez. Güç etiketi başarı olasılığı değildir; haber başlıkları ve katalog linkleri kampanya/uygunluk doğrulaması sağlamaz.
 
@@ -14,17 +14,19 @@ Bot şu anda GitHub Actions üzerinde long-polling ile çalışır. Sohbet dilin
 | `/language` | Sohbet dilini seçme/değiştirme |
 | `/price [coin]` | Bitget Spot son fiyatı, 24 saat değişimi, yüksek/düşük ve hacim |
 | `/market` | BTC, ETH ve SOL için Bitget Spot fiyat/24 saat değişim özeti |
-| `/signal [coin]` | Bitget ve MEXC Spot için ayrı kart; ör. `/signal BTC` iki borsayı raporlar |
-| `/signal bitget [coin]`, `/signal mexc [coin]` | Sadece seçilen borsada analiz; ör. `/signal mexc ETH` |
+| `/signal [coin] [1h|4h|1d|1w]` | Bitget ve MEXC Spot için dört zaman aralığında ayrı kartlar; ör. `/signal BTC` |
+| `/signal [bitget|mexc] [coin] [1h|4h|1d|1w]` | Borsa ve/veya tek zaman aralığı seçilebilir; ör. `/signal mexc ETH 4h` veya `/signal BTC 1w` |
 | `/airdrops` | Son 90 günde yayımlanmış airdrop haberleri, yayıncı bağlantıları ve açık uyarılı keşif kataloğu |
 | `/status` | Listener, veri özellikleri ve işlem durumunu görüntüleme |
 | `/profit`, `/stop`, `/cancel_open_order` | İşlem kaydı/gerçek işlem entegrasyonunun henüz bulunmadığını açıklayan durum yanıtları |
 
 ## Teknik sinyal yöntemi ve sınırları
 
-`/signal` komutu iki borsanın herkese açık Spot mum uç noktasını ayrı ayrı kullanır; API anahtarı veya emir izni gerekmez. `/signal BTC` iki venue'yu raporlar; MEXC veya Bitget hata verirse diğer borsanın sonucu yine gösterilir. İsteğe bağlı borsa seçimiyle `/signal bitget BTC` veya `/signal mexc BTC` biçimleri kullanılabilir. Sinyal, kapanmamış saatlik mumu dışarıda bırakır; EMA20, EMA50, RSI14, MACD(12,26,9) ve ATR14 hesaplar. Beş uyum faktörü (kapanış/EMA20, EMA20/EMA50, RSI 55/45 eşiği, MACD/sinyal ve MACD/0) −5 ile +5 puan oluşturur: **+4/+5 güçlü yükseliş, +3 orta yükseliş, +2 zayıf yükseliş; −4/−5 güçlü düşüş, −3 orta düşüş, −2 zayıf düşüş**; diğer puanlar nötrdür. Bu sınıflar yalnızca teknik göstergelerin yön uyumunu anlatır, başarı ihtimalini ölçmez. Yeterli, taze veya kesintisiz mum verisi yoksa yönlü senaryo üretmek yerine veri uyarısı gösterir.
+`/signal` komutu iki borsanın herkese açık Spot mum uç noktasını kullanır; API anahtarı veya emir izni gerekmez. Varsayılan `/signal BTC`, Bitget ve MEXC için **1h, 4h, 1d ve 1w** aralıklarının her birini hesaplayıp borsa başına ayrı, sıralı bir kart verir. İsteğe bağlı borsa/zaman aralığıyla `/signal mexc ETH 4h`, `/signal bitget BTC 1d` veya `/signal BTC 1w` kullanılabilir. Kapanmamış mumlar hesap dışıdır. Her aralık kendi EMA20, EMA50, RSI14, MACD(12,26,9) ve ATR14 değerleriyle bağımsız puanlanır. Beş uyum faktörü (kapanış/EMA20, EMA20/EMA50, RSI 55/45 eşiği, MACD/sinyal ve MACD/0) −5 ile +5 puan oluşturur: **+4/+5 güçlü yükseliş, +3 orta yükseliş, +2 zayıf yükseliş; −4/−5 güçlü düşüş, −3 orta düşüş, −2 zayıf düşüş**; diğer puanlar nötrdür. Kartın üstündeki 1h/4h/1d/1w özeti yönlerin zaman aralıkları arasındaki uyumunu görmeyi sağlar; timeframe’ler birleştirilip başarı olasılığına dönüştürülmez. Bu sınıflar yalnızca teknik göstergelerin yön uyumunu anlatır. Yeterli, taze veya kesintisiz mum verisi yoksa ilgili aralık için sinyal yerine veri uyarısı gösterilir.
 
-Yükseliş senaryolarında alış referansı son tamamlanmış mum kapanışıdır; stop-loss referansı 1,5 × ATR14 aşağısında, beş izleme/satış senaryosu ise 1R, 2R, 3R, 4R ve 5R seviyelerindedir. Bunlar emir değildir; ücret, spread, kayma ve fiyat adımı hesaba katılmaz. Düşüş sınıflarında verilen beş değer aşağı yön izleme seviyesidir; Spot'ta kısa satış veya take-profit talimatı değildir. Nötr sınıfta alış/stop/hedef seviyesi üretilmez. Bu yöntem tek venue'nun teknik göstergelerine dayanır; temel analiz, haber etkisi, emir defteri/likidite veya piyasanın tamamı analiz edilmez. Her kart son tamamlanmış mum zamanını UTC olarak verir. Hiçbir sinyal gelecekteki fiyatı ya da zararı önleyemez.
+Yükseliş senaryolarında alış referansı seçilen timeframe’deki son tamamlanmış mum kapanışıdır; stop-loss referansı 1,5 × o aralığın ATR14 değeri aşağısında, beş izleme/satış senaryosu ise 1R, 2R, 3R, 4R ve 5R seviyelerindedir. Bunlar emir değildir; ücret, spread, kayma ve fiyat adımı hesaba katılmaz. Düşüş sınıflarında verilen beş değer aşağı yön izleme seviyesidir; Spot'ta kısa satış veya take-profit talimatı değildir. Nötr sınıfta alış/stop/hedef seviyesi üretilmez. Aynı timeframe’de iki borsa kendi mum verisini kullanır; bir borsanın/aralığın hatası diğer raporları engellemez. Her bölüm son tamamlanmış mum zamanını UTC olarak verir. Hiçbir sinyal gelecekteki fiyatı ya da zararı önleyemez.
+
+Kullanıcının verdiği [`bitget-signal-bot`](https://github.com/gokhan1/bitget-signal-bot) deposu incelendi. Oradaki 15 dakikalık giriş mantığı ve 1h/4h/1d üst-zaman trend teyidi vadeli (USDT-FUTURES), fonlama ve kaldıraç bağlamındadır; bu yüzden futures, short/long emir akışı, kaldıraç, pozisyon/likidasyon hesabı, otomatik coin tarama, cooldown ve kendini güncelleme kodu buraya taşınmadı. Depodaki Telegram'dan Python dosyası yükleme ve çalışma ortamından GitHub token'ı okumaya dayalı mekanizmalar da alınmadı. Yalnızca birden fazla zaman aralığını yan yana gösterme fikri, mevcut Spot analizinin kapsamı korunarak uyarlandı. Bu botun güç sınıfları başarı ihtimali değildir; stratejinin kârlılığı için geriye dönük/ileri test yapılmış sayılmaz.
 
 ## Airdrop haber akışı ve güvenlik
 

@@ -12,11 +12,11 @@ from app import telegram_bot
 BASE_MS = (1_800_000_000_000 // mi.CANDLE_MS) * mi.CANDLE_MS
 
 
-def make_rows(price_fn, count=100, numeric=False):
+def make_rows(price_fn, count=100, numeric=False, interval_ms=mi.CANDLE_MS):
     rows = []
     for index in range(count):
         price = price_fn(index)
-        timestamp = BASE_MS + index * mi.CANDLE_MS
+        timestamp = BASE_MS + index * interval_ms
         row = [
             timestamp if numeric else str(timestamp),
             price if numeric else str(price),
@@ -24,7 +24,7 @@ def make_rows(price_fn, count=100, numeric=False):
             price - 1 if numeric else str(price - 1),
             price if numeric else str(price),
             10 if numeric else "10",
-            timestamp + mi.CANDLE_MS - 1 if numeric else str(timestamp + mi.CANDLE_MS - 1),
+            timestamp + interval_ms - 1 if numeric else str(timestamp + interval_ms - 1),
             1000 if numeric else "1000",
         ]
         rows.append(row)
@@ -39,9 +39,9 @@ def falling_rows(numeric=False):
     return make_rows(lambda i: 120 - i * 0.18 + math.sin(i * 0.7) * 0.7, numeric=numeric)
 
 
-def decision_time():
+def decision_time(interval_ms=mi.CANDLE_MS):
     # The final row is still open; the preceding row is the latest completed candle.
-    return BASE_MS + 99 * mi.CANDLE_MS + 30 * 60 * 1000
+    return BASE_MS + 99 * interval_ms + interval_ms // 2
 
 
 def make_feed(items):
@@ -101,6 +101,24 @@ def test_mexc_numeric_kline_rows_share_the_common_ohlc_parser():
 
     assert signal.exchange == "mexc"
     assert signal.label == "strong_bull"
+    assert len(signal.targets) == 5
+
+
+@pytest.mark.parametrize("interval", mi.TIMEFRAME_ORDER)
+def test_analyze_candles_uses_the_selected_timeframe_duration(interval):
+    duration = mi.TIMEFRAME_SPECS[interval]["duration_ms"]
+    rows = make_rows(
+        lambda i: 100 + i * 0.03 + math.sin(i * 0.35) * 0.7,
+        interval_ms=duration,
+    )
+
+    signal = mi.analyze_candles(
+        rows, "BTCUSDT", decision_time(duration), exchange="bitget", interval=interval
+    )
+
+    assert signal.interval == interval
+    assert signal.candle_open_ms == BASE_MS + 98 * duration
+    assert signal.close == float(rows[-2][4])
     assert len(signal.targets) == 5
 
 
@@ -166,6 +184,33 @@ def test_render_signal_supports_each_selected_language():
         assert exchange_text in rendered
         assert mi.SIGNAL_CARD_TEXT[language]["categories"][signal.label] in rendered
         assert all(f"{index}R:" in rendered for index in range(1, 6))
+
+
+@pytest.mark.parametrize("language", ("tr", "en", "es", "de", "ru", "ar"))
+def test_group_card_orders_all_timeframes_and_keeps_telegram_message_compact(language):
+    signals = {}
+    for interval in mi.TIMEFRAME_ORDER:
+        duration = mi.TIMEFRAME_SPECS[interval]["duration_ms"]
+        rows = make_rows(
+            lambda i: 100 + i * 0.03 + math.sin(i * 0.35) * 0.7,
+            interval_ms=duration,
+        )
+        signals[interval] = mi.analyze_candles(
+            rows, "BTCUSDT", decision_time(duration), exchange="mexc", interval=interval
+        )
+
+    rendered = mi.render_signal_group(
+        "BTCUSDT", "mexc", mi.TIMEFRAME_ORDER, signals, language
+    )
+
+    positions = [rendered.index(f"{interval} |") for interval in mi.TIMEFRAME_ORDER]
+    assert positions == sorted(positions)
+    expected_title = mi.SIGNAL_GROUP_TEXT[language]["title"].format(
+        exchange="MEXC", symbol="BTCUSDT"
+    )
+    assert expected_title in rendered
+    assert all(f"T{index}:" in rendered for index in range(1, 6))
+    assert len(rendered) < 4096
 
 
 def test_analyze_candles_rejects_stale_insufficient_or_invalid_history():
@@ -234,6 +279,37 @@ def test_fetch_market_candles_uses_official_exchange_query_shapes(
     assert query["symbol"] == ["BTCUSDT"]
     assert query["limit"] == [expected_limit]
     assert query[interval_key] == [interval]
+
+
+@pytest.mark.parametrize(
+    ("exchange", "timeframe", "parameter", "expected"),
+    [
+        ("bitget", "1h", "granularity", "1h"),
+        ("bitget", "4h", "granularity", "4h"),
+        ("bitget", "1d", "granularity", "1day"),
+        ("bitget", "1w", "granularity", "1week"),
+        ("mexc", "1h", "interval", "60m"),
+        ("mexc", "4h", "interval", "4h"),
+        ("mexc", "1d", "interval", "1d"),
+        ("mexc", "1w", "interval", "1W"),
+    ],
+)
+def test_fetch_market_candles_maps_all_timeframes_to_exchange_enum(
+    monkeypatch, exchange, timeframe, parameter, expected
+):
+    captured = {}
+    payload = {"code": "00000", "data": rising_rows()[:2]} if exchange == "bitget" else rising_rows(numeric=True)[:2]
+
+    def fake_urlopen(request, timeout):
+        captured["url"] = request.full_url
+        return FakeResponse(json.dumps(payload).encode())
+
+    monkeypatch.setattr(mi.urllib.request, "urlopen", fake_urlopen)
+    mi.fetch_market_candles(exchange, "BTCUSDT", interval=timeframe)
+    query = parse_qs(urlsplit(captured["url"]).query)
+
+    assert query["symbol"] == ["BTCUSDT"]
+    assert query[parameter] == [expected]
 
 
 def test_fetch_market_candles_fails_closed_on_bad_payload_and_exchange(monkeypatch):
@@ -366,29 +442,41 @@ def test_telegram_signal_supports_both_venues_and_independent_failures(monkeypat
     monkeypatch.setattr(telegram_bot, "get_language", lambda *_args: "tr")
     monkeypatch.setattr(telegram_bot, "send_message", lambda _chat_id, text, *_args: messages.append(text))
 
-    def fake_fetch(exchange, symbol):
-        calls.append((exchange, symbol))
+    def fake_fetch(exchange, symbol, interval=mi.CANDLE_INTERVAL):
+        calls.append((exchange, symbol, interval))
         if exchange == "bitget":
             raise mi.MarketDataUnavailable("simulated venue failure")
-        return rising_rows(numeric=True)
+        duration = mi.TIMEFRAME_SPECS[interval]["duration_ms"]
+        return make_rows(
+            lambda i: 100 + i * 0.03 + math.sin(i * 0.35) * 0.7,
+            numeric=True,
+            interval_ms=duration,
+        )
 
     monkeypatch.setattr(telegram_bot, "fetch_market_candles", fake_fetch)
     monkeypatch.setattr(
         telegram_bot,
         "analyze_candles",
-        lambda rows, symbol, exchange: mi.analyze_candles(
-            rows, symbol, decision_time(), exchange=exchange
+        lambda rows, symbol, exchange, interval: mi.analyze_candles(
+            rows, symbol, decision_time(mi.TIMEFRAME_SPECS[interval]["duration_ms"]),
+            exchange=exchange, interval=interval,
         ),
     )
     telegram_bot.process_update(
         {"message": {"chat": {"id": 123}, "from": {"language_code": "tr"}, "text": "/signal BTC"}}
     )
 
-    assert calls == [("bitget", "BTCUSDT"), ("mexc", "BTCUSDT")]
-    assert len(messages) == 1
-    assert "Bitget Spot'ta BTCUSDT için" in messages[0]
-    assert "MEXC Spot teknik görünümü" in messages[0]
-    assert "Güçlü yükseliş eğilimi" in messages[0]
+    assert sorted(calls) == sorted(
+        (exchange, "BTCUSDT", interval)
+        for exchange in ("bitget", "mexc")
+        for interval in mi.TIMEFRAME_ORDER
+    )
+    assert len(messages) == 2
+    bitget_message = next(message for message in messages if "Bitget Spot |" in message)
+    mexc_message = next(message for message in messages if "MEXC Spot |" in message)
+    assert "1h: —" in bitget_message and "1w: —" in bitget_message
+    assert "Güçlü yükseliş eğilimi" in mexc_message
+    assert all(f"{interval} |" in mexc_message for interval in mi.TIMEFRAME_ORDER)
 
 
 def test_telegram_signal_can_select_one_exchange_and_reject_invalid_parameters(monkeypatch):
@@ -399,27 +487,61 @@ def test_telegram_signal_can_select_one_exchange_and_reject_invalid_parameters(m
     monkeypatch.setattr(
         telegram_bot,
         "fetch_market_candles",
-        lambda exchange, symbol: calls.append((exchange, symbol)) or rising_rows(numeric=exchange == "mexc"),
+        lambda exchange, symbol, interval=mi.CANDLE_INTERVAL: calls.append((exchange, symbol, interval))
+        or make_rows(
+            lambda i: 100 + i * 0.03 + math.sin(i * 0.35) * 0.7,
+            numeric=exchange == "mexc",
+            interval_ms=mi.TIMEFRAME_SPECS[interval]["duration_ms"],
+        ),
     )
     monkeypatch.setattr(
         telegram_bot,
         "analyze_candles",
-        lambda rows, symbol, exchange: mi.analyze_candles(
-            rows, symbol, decision_time(), exchange=exchange
+        lambda rows, symbol, exchange, interval: mi.analyze_candles(
+            rows, symbol, decision_time(mi.TIMEFRAME_SPECS[interval]["duration_ms"]),
+            exchange=exchange, interval=interval,
         ),
     )
 
     telegram_bot.process_update(
-        {"message": {"chat": {"id": 123}, "text": "/signal mexc ETH"}}
+        {"message": {"chat": {"id": 123}, "text": "/signal mexc ETH 4h"}}
     )
-    assert calls == [("mexc", "ETHUSDT")]
-    assert "MEXC Spot teknik görünümü | ETHUSDT" in messages[-1]
+    assert calls == [("mexc", "ETHUSDT", "4h")]
+    assert "MEXC Spot | ETHUSDT" in messages[-1]
+    assert "4h |" in messages[-1]
 
     telegram_bot.process_update(
         {"message": {"chat": {"id": 123}, "text": "/signal BTC extra"}}
     )
     assert "Kullanım:" in messages[-1]
     assert len(calls) == 1
+
+
+@pytest.mark.parametrize(
+    ("args", "expected_exchanges", "expected_symbol", "expected_intervals"),
+    [
+        (["BTC"], ["bitget", "mexc"], "BTCUSDT", mi.TIMEFRAME_ORDER),
+        (["mexc", "eth", "4H"], ["mexc"], "ETHUSDT", ("4h",)),
+        (["1w", "BTC"], ["bitget", "mexc"], "BTCUSDT", ("1w",)),
+    ],
+)
+def test_parse_signal_request_accepts_supported_options_in_any_order(
+    args, expected_exchanges, expected_symbol, expected_intervals
+):
+    assert telegram_bot.parse_signal_request(args) == (
+        expected_exchanges,
+        expected_symbol,
+        expected_intervals,
+    )
+
+
+def test_parse_signal_request_rejects_ambiguous_or_unsupported_options():
+    with pytest.raises(ValueError):
+        telegram_bot.parse_signal_request(["BTC", "ETH"])
+    with pytest.raises(ValueError):
+        telegram_bot.parse_signal_request(["SOL", "2h"])
+    with pytest.raises(ValueError):
+        telegram_bot.parse_signal_request(["2h"])
 
 
 def test_telegram_airdrop_and_help_responses_include_new_scope(monkeypatch):
@@ -438,7 +560,7 @@ def test_telegram_airdrop_and_help_responses_include_new_scope(monkeypatch):
     telegram_bot.process_update(
         {"message": {"chat": {"id": 123}, "text": "/help"}}
     )
-    assert "/signal [bitget|mexc] [coin]" in messages[-1]
+    assert "/signal [bitget|mexc] [coin] [1h|4h|1d|1w]" in messages[-1]
     assert "son 90 gün" in messages[-1]
 
 
