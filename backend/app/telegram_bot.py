@@ -12,6 +12,7 @@ import os
 import re
 import sqlite3
 import sys
+import threading
 import time
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import datetime, timezone
@@ -35,8 +36,11 @@ MarketDataUnavailable = market_intelligence.MarketDataUnavailable
 NewsUnavailable = market_intelligence.NewsUnavailable
 
 TOKEN = os.environ.get("TELEGRAM_BOT_TOKEN", "").strip()
+AUTO_SCAN_CHAT_ID = os.environ.get("KRIPTO_ASISTANI_TELEGRAM_CHAT_ID", "").strip()
 STATE_PATH = os.environ.get("BOT_STATE_PATH", "/tmp/kripto-asistani-telegram-state.sqlite3")
 API_TIMEOUT_SECONDS = 40
+_ACTIVE_MARKET_SCANS: set[str] = set()
+_ACTIVE_MARKET_SCANS_LOCK = threading.Lock()
 
 LANGUAGES = {
     "tr": "Türkçe",
@@ -130,8 +134,8 @@ TEXT = {
 
 DATA_TEXT = {
     "tr": {
-        "commands": "/price [coin] — Bitget Spot fiyatı\n/market — BTC, ETH ve SOL özeti\n/signal [bitget|mexc] [coin] [1h|4h|1d|1w] — varsayılan: iki borsa ve tüm aralıklar\n/airdrops — son 90 günün airdrop haberleri ve katılım keşif bağlantısı",
-        "signal_usage": "Kullanım: /signal BTC (iki borsa, tüm aralıklar), /signal mexc BTC 4h, /signal BTC 1w. Aralıklar: 1h, 4h, 1d, 1w. Varsayılan parite: BTCUSDT.",
+        "commands": "/price [coin] — Bitget Spot fiyatı\n/market — BTC, ETH ve SOL özeti\n/signal [coin|all] [bitget|mexc] [1h|4h|1d|1w] — coin yoksa tüm piyasayı tara; /signal BTC ayrıntı verir\n/airdrops — son 90 günün airdrop haberleri ve katılım keşif bağlantısı",
+        "signal_usage": "Kullanım: /signal veya /signal all (tüm aktif USDT Spot paritelerini tara), /signal mexc (tek borsa), /signal BTC (tek coin ayrıntısı), /signal BTC 1w. Tarama API hız sınırları nedeniyle uzun sürebilir.",
         "airdrops_usage": "Kullanım: /airdrops. Son 90 gün içindeki haberler ve açıkça etiketlenmiş keşif bağlantısı gösterilir.",
         "price_usage": "Kullanım: /price BTC veya /price BTCUSDT. Varsayılan parite BTCUSDT.",
         "price_not_found": "{symbol} için Bitget Spot paritesi bulunamadı.",
@@ -140,11 +144,11 @@ DATA_TEXT = {
         "market_header": "Bitget Spot canlı piyasa özeti\nVeri zamanı: {time} UTC\n{lines}",
         "market_line": "{symbol}: {last} ({change} / 24s)",
         "market_unavailable": "Bitget Spot piyasa verisi şu anda alınamıyor.",
-        "prices_available": "Fiyat: /price veya /market. Teknik sinyal: /signal [bitget|mexc] [coin] [1h|4h|1d|1w]. Airdrop haberleri: /airdrops (90 gün).",
+        "prices_available": "Fiyat: /price veya /market. Piyasa taraması: /signal. Tek coin: /signal BTC. Aralık/borsa seçimi: /signal all mexc 4h. Airdrop haberleri: /airdrops (90 gün).",
     },
     "en": {
-        "commands": "/price [coin] — Bitget Spot price\n/market — BTC, ETH, and SOL snapshot\n/signal [bitget|mexc] [coin] [1h|4h|1d|1w] — defaults to both venues and all periods\n/airdrops — 90-day airdrop news and a discovery link",
-        "signal_usage": "Usage: /signal BTC (both venues, all periods), /signal mexc BTC 4h, or /signal BTC 1w. Periods: 1h, 4h, 1d, 1w. Default pair: BTCUSDT.",
+        "commands": "/price [coin] — Bitget Spot price\n/market — BTC, ETH, and SOL snapshot\n/signal [coin|all] [bitget|mexc] [1h|4h|1d|1w] — scans market without a coin; /signal BTC shows details\n/airdrops — 90-day airdrop news and a discovery link",
+        "signal_usage": "Usage: /signal or /signal all scans active USDT Spot pairs; /signal mexc scans one venue; /signal BTC shows one pair in detail. API-safe full scans may take a while.",
         "airdrops_usage": "Usage: /airdrops. Shows news from the last 90 days and a clearly labeled discovery link.",
         "price_usage": "Usage: /price BTC or /price BTCUSDT. Default pair: BTCUSDT.",
         "price_not_found": "No Bitget Spot pair was found for {symbol}.",
@@ -153,11 +157,11 @@ DATA_TEXT = {
         "market_header": "Bitget Spot live market snapshot\nData time: {time} UTC\n{lines}",
         "market_line": "{symbol}: {last} ({change} / 24h)",
         "market_unavailable": "Bitget Spot market data is temporarily unavailable.",
-        "prices_available": "Prices: /price or /market. Technical signal: /signal [bitget|mexc] [coin] [1h|4h|1d|1w]. Airdrop news: /airdrops (90 days).",
+        "prices_available": "Prices: /price or /market. Market scan: /signal. Single pair: /signal BTC. Venue/period: /signal all mexc 4h. Airdrop news: /airdrops (90 days).",
     },
     "es": {
-        "commands": "/price [coin] — Precio Spot de Bitget\n/market — Resumen de BTC, ETH y SOL\n/signal [bitget|mexc] [coin] [1h|4h|1d|1w] — ambos exchanges y todos los intervalos por defecto\n/airdrops — noticias de 90 días y enlace de descubrimiento",
-        "signal_usage": "Uso: /signal BTC (ambos exchanges, todos los intervalos), /signal mexc BTC 4h o /signal BTC 1w. Intervalos: 1h, 4h, 1d, 1w.",
+        "commands": "/price [coin] — Precio Spot de Bitget\n/market — Resumen de BTC, ETH y SOL\n/signal [coin|all] [bitget|mexc] [1h|4h|1d|1w] — escanea el mercado si no se indica una moneda\n/airdrops — noticias de 90 días y enlace de descubrimiento",
+        "signal_usage": "Uso: /signal o /signal all analiza los pares Spot USDT activos; /signal mexc limita el exchange; /signal BTC muestra un par en detalle. El escaneo completo puede tardar por los límites de API.",
         "airdrops_usage": "Uso: /airdrops. Muestra noticias de los últimos 90 días y un enlace de descubrimiento claramente etiquetado.",
         "price_usage": "Uso: /price BTC o /price BTCUSDT. Par predeterminado: BTCUSDT.",
         "price_not_found": "No se encontró un par Spot de Bitget para {symbol}.",
@@ -166,11 +170,11 @@ DATA_TEXT = {
         "market_header": "Resumen del mercado Spot de Bitget\nHora de datos: {time} UTC\n{lines}",
         "market_line": "{symbol}: {last} ({change} / 24 h)",
         "market_unavailable": "Los datos del mercado Spot de Bitget no están disponibles temporalmente.",
-        "prices_available": "Precios: /price o /market. Señal técnica: /signal [bitget|mexc] [coin] [1h|4h|1d|1w]. Noticias de airdrops: /airdrops (90 días).",
+        "prices_available": "Precios: /price o /market. Escaneo: /signal. Par individual: /signal BTC. Exchange/periodo: /signal all mexc 4h. Airdrops: /airdrops (90 días).",
     },
     "de": {
-        "commands": "/price [coin] — Bitget-Spotkurs\n/market — Übersicht für BTC, ETH und SOL\n/signal [bitget|mexc] [coin] [1h|4h|1d|1w] — standardmäßig beide Börsen und alle Zeiträume\n/airdrops — Airdrop-Nachrichten der letzten 90 Tage und Entdeckungslink",
-        "signal_usage": "Verwendung: /signal BTC (beide Börsen, alle Zeiträume), /signal mexc BTC 4h oder /signal BTC 1w. Zeiträume: 1h, 4h, 1d, 1w.",
+        "commands": "/price [coin] — Bitget-Spotkurs\n/market — Übersicht für BTC, ETH und SOL\n/signal [coin|all] [bitget|mexc] [1h|4h|1d|1w] — scannt den Markt ohne Münzangabe\n/airdrops — Airdrop-Nachrichten der letzten 90 Tage und Entdeckungslink",
+        "signal_usage": "Verwendung: /signal oder /signal all scannt aktive USDT-Spotpaare; /signal mexc beschränkt die Börse; /signal BTC zeigt ein Paar im Detail. Der vollständige Scan kann wegen API-Limits dauern.",
         "airdrops_usage": "Verwendung: /airdrops. Zeigt Nachrichten der letzten 90 Tage und einen gekennzeichneten Entdeckungslink.",
         "price_usage": "Verwendung: /price BTC oder /price BTCUSDT. Standardpaar: BTCUSDT.",
         "price_not_found": "Für {symbol} wurde kein Bitget-Spotpaar gefunden.",
@@ -179,11 +183,11 @@ DATA_TEXT = {
         "market_header": "Bitget Spot Marktübersicht\nDatenzeit: {time} UTC\n{lines}",
         "market_line": "{symbol}: {last} ({change} / 24 Std.)",
         "market_unavailable": "Bitget-Spotmarktdaten sind momentan nicht verfügbar.",
-        "prices_available": "Kurse: /price oder /market. Technisches Signal: /signal [bitget|mexc] [coin] [1h|4h|1d|1w]. Airdrop-Nachrichten: /airdrops (90 Tage).",
+        "prices_available": "Kurse: /price oder /market. Marktscan: /signal. Einzelpaar: /signal BTC. Börse/Zeitraum: /signal all mexc 4h. Airdrops: /airdrops (90 Tage).",
     },
     "ru": {
-        "commands": "/price [coin] — цена Bitget Spot\n/market — сводка BTC, ETH и SOL\n/signal [bitget|mexc] [coin] [1h|4h|1d|1w] — по умолчанию обе биржи и все периоды\n/airdrops — новости за 90 дней и ссылка для поиска",
-        "signal_usage": "Формат: /signal BTC (обе биржи, все периоды), /signal mexc BTC 4h или /signal BTC 1w. Периоды: 1h, 4h, 1d, 1w.",
+        "commands": "/price [coin] — цена Bitget Spot\n/market — сводка BTC, ETH и SOL\n/signal [coin|all] [bitget|mexc] [1h|4h|1d|1w] — без монеты сканирует рынок\n/airdrops — новости за 90 дней и ссылка для поиска",
+        "signal_usage": "Формат: /signal или /signal all сканирует активные Spot-пары USDT; /signal mexc — одну биржу; /signal BTC показывает пару подробно. Полное сканирование может занять время из-за лимитов API.",
         "airdrops_usage": "Формат: /airdrops. Новости за последние 90 дней и помеченная ссылка для поиска.",
         "price_usage": "Формат: /price BTC или /price BTCUSDT. Пара по умолчанию: BTCUSDT.",
         "price_not_found": "Пара Bitget Spot для {symbol} не найдена.",
@@ -192,11 +196,11 @@ DATA_TEXT = {
         "market_header": "Сводка рынка Bitget Spot\nВремя данных: {time} UTC\n{lines}",
         "market_line": "{symbol}: {last} ({change} / 24 ч)",
         "market_unavailable": "Данные рынка Bitget Spot временно недоступны.",
-        "prices_available": "Цены: /price или /market. Технический сигнал: /signal [bitget|mexc] [coin] [1h|4h|1d|1w]. Новости об airdrop: /airdrops (90 дней).",
+        "prices_available": "Цены: /price или /market. Сканирование: /signal. Одна пара: /signal BTC. Биржа/период: /signal all mexc 4h. Новости об airdrop: /airdrops (90 дней).",
     },
     "ar": {
-        "commands": "/price [coin] — سعر Bitget Spot\n/market — ملخص BTC وETH وSOL\n/signal [bitget|mexc] [coin] [1h|4h|1d|1w] — المنصتان وجميع الأطر افتراضياً\n/airdrops — أخبار آخر 90 يوماً ورابط استكشاف",
-        "signal_usage": "الاستخدام: /signal BTC (المنصتان وكل الأطر)، أو /signal mexc BTC 4h، أو /signal BTC 1w. الأطر: 1h و4h و1d و1w.",
+        "commands": "/price [coin] — سعر Bitget Spot\n/market — ملخص BTC وETH وSOL\n/signal [coin|all] [bitget|mexc] [1h|4h|1d|1w] — يمسح السوق عند عدم تحديد عملة\n/airdrops — أخبار آخر 90 يوماً ورابط استكشاف",
+        "signal_usage": "الاستخدام: /signal أو /signal all لمسح أزواج USDT Spot النشطة؛ /signal mexc لتحديد البورصة؛ /signal BTC لعرض زوج واحد. قد يستغرق المسح الكامل وقتاً بسبب حدود API.",
         "airdrops_usage": "الاستخدام: /airdrops. يعرض أخبار آخر 90 يوماً ورابط استكشاف موسوماً بوضوح.",
         "price_usage": "الاستخدام: /price BTC أو /price BTCUSDT. الزوج الافتراضي: BTCUSDT.",
         "price_not_found": "لم يتم العثور على زوج Bitget Spot لـ {symbol}.",
@@ -205,7 +209,52 @@ DATA_TEXT = {
         "market_header": "ملخص سوق Bitget Spot المباشر\nوقت البيانات: {time} UTC\n{lines}",
         "market_line": "{symbol}: {last} ({change} / 24 ساعة)",
         "market_unavailable": "بيانات سوق Bitget Spot غير متاحة مؤقتاً.",
-        "prices_available": "الأسعار: /price أو /market. الإشارة الفنية: /signal [bitget|mexc] [coin] [1h|4h|1d|1w]. أخبار الإسقاطات: /airdrops (90 يوماً).",
+        "prices_available": "الأسعار: /price أو /market. مسح السوق: /signal. زوج واحد: /signal BTC. البورصة/الإطار: /signal all mexc 4h. أخبار الإسقاطات: /airdrops (90 يوماً).",
+    },
+}
+
+SCAN_COMMAND_TEXT = {
+    "tr": {
+        "started": "Piyasa taraması başladı: {exchanges} · {intervals}. Sonuçlar tamamlanınca bu sohbete gönderilecek. Seçili USDT Spot paritelerinin {interval_count} aralıkta taranması borsa büyüklüğü ve API sınırlarına göre zaman alabilir; tek coin için /signal BTC kullanın.",
+        "running": "Bu sohbet için piyasa taraması zaten sürüyor; bitince sonuç gönderilecek.",
+        "busy": "Başka bir sohbette piyasa taraması sürüyor. API hız sınırlarını korumak için eşzamanlı ikinci tarama açılmadı; daha sonra yeniden deneyin.",
+        "unavailable": "{exchange} Spot taraması başlatılamadı: borsa piyasa verisine şu anda ulaşılamıyor.",
+        "rate_limited": "{exchange} API hız sınırı nedeniyle tarama başlatılamadı; bir süre sonra yeniden deneyin.",
+    },
+    "en": {
+        "started": "Market scan started: {exchanges} · {intervals}. Results will be sent here when complete. Scanning selected USDT Spot pairs across {interval_count} periods can take several minutes or longer depending on venue size and API limits; use /signal BTC for one pair.",
+        "running": "A market scan is already running for this chat; results will be sent when it finishes.",
+        "busy": "A scan is already running in another chat. A second concurrent scan was not started to protect exchange rate limits; please retry later.",
+        "unavailable": "Could not start the {exchange} Spot scan because exchange market data is unavailable.",
+        "rate_limited": "The {exchange} API rate-limited the scan before it could start; please retry later.",
+    },
+    "es": {
+        "started": "Escaneo iniciado: {exchanges} · {intervals}. Los resultados llegarán aquí al terminar. Analizar los pares USDT Spot seleccionados en {interval_count} periodos puede tardar según el tamaño del exchange y los límites de API; usa /signal BTC para un par.",
+        "running": "Ya hay un escaneo en curso para este chat; recibirás los resultados al terminar.",
+        "busy": "Ya hay un escaneo en otro chat. No se inició otro para respetar los límites de API; inténtalo más tarde.",
+        "unavailable": "No se pudo iniciar el escaneo Spot de {exchange}: los datos del mercado no están disponibles.",
+        "rate_limited": "La API de {exchange} limitó el escaneo antes de empezar; inténtalo más tarde.",
+    },
+    "de": {
+        "started": "Marktscan gestartet: {exchanges} · {intervals}. Ergebnisse werden nach Abschluss hier gesendet. Der Scan ausgewählter USDT-Spotpaare über {interval_count} Zeiträume kann je nach Börsengröße und API-Limits dauern; für ein Paar /signal BTC.",
+        "running": "Für diesen Chat läuft bereits ein Marktscan; das Ergebnis folgt nach Abschluss.",
+        "busy": "In einem anderen Chat läuft bereits ein Marktscan. Wegen API-Limits wurde kein zweiter gestartet; bitte später erneut versuchen.",
+        "unavailable": "Der {exchange}-Spot-Scan konnte nicht starten, da Marktdaten nicht verfügbar sind.",
+        "rate_limited": "Die {exchange}-API hat den Scan vor dem Start begrenzt; bitte später erneut versuchen.",
+    },
+    "ru": {
+        "started": "Сканирование начато: {exchanges} · {intervals}. Результат придёт сюда после завершения. Проверка выбранных USDT Spot-пар по {interval_count} периодам может занять время в зависимости от размера биржи и лимитов API; для одной пары используйте /signal BTC.",
+        "running": "Для этого чата уже выполняется сканирование; результат будет отправлен после завершения.",
+        "busy": "В другом чате уже выполняется сканирование. Второе не запущено из-за лимитов API; повторите позже.",
+        "unavailable": "Не удалось начать сканирование Spot на {exchange}: данные рынка недоступны.",
+        "rate_limited": "API {exchange} ограничил запросы до начала сканирования; повторите позже.",
+    },
+    "ar": {
+        "started": "بدأ مسح السوق: {exchanges} · {intervals}. ستصل النتائج هنا عند الانتهاء. قد يستغرق فحص أزواج USDT Spot المحددة عبر {interval_count} إطاراً وقتاً حسب حجم المنصة وحدود API؛ استخدم /signal BTC لزوج واحد.",
+        "running": "يوجد مسح قيد التشغيل لهذه المحادثة؛ ستُرسل النتائج عند انتهائه.",
+        "busy": "يوجد مسح قيد التشغيل في محادثة أخرى. لم يبدأ مسح ثانٍ احتراماً لحدود API؛ حاول لاحقاً.",
+        "unavailable": "تعذر بدء مسح Spot لـ {exchange} لأن بيانات السوق غير متاحة حالياً.",
+        "rate_limited": "فرضت API لدى {exchange} حداً قبل بدء المسح؛ حاول مرة أخرى لاحقاً.",
     },
 }
 
@@ -276,9 +325,10 @@ def normalize_symbol(value: str) -> str | None:
     return symbol
 
 
-def parse_signal_request(args: list[str]) -> tuple[list[str], str, tuple[str, ...]]:
-    """Parse optional exchange, symbol, and timeframe; defaults to both venues/all periods."""
+def parse_signal_request(args: list[str]) -> tuple[list[str], str | None, tuple[str, ...]]:
+    """Parse exchange, optional symbol, and period; no symbol requests a market scan."""
     supported_intervals = set(market_intelligence.TIMEFRAME_SPECS)
+    scan_words = {"all", "scan", "tara", "tümü"}
     if any(
         re.fullmatch(r"\d+[mhdw]", item.lower()) and item.lower() not in supported_intervals
         for item in args
@@ -286,16 +336,17 @@ def parse_signal_request(args: list[str]) -> tuple[list[str], str, tuple[str, ..
         raise ValueError("Unsupported signal interval")
     exchanges = [item.lower() for item in args if item.lower() in {"bitget", "mexc"}]
     intervals = [item.lower() for item in args if item.lower() in supported_intervals]
+    scan_requested = any(item.lower() in scan_words for item in args)
     symbols = [
         item for item in args
         if item.lower() not in {"bitget", "mexc"}
         and item.lower() not in supported_intervals
+        and item.lower() not in scan_words
     ]
-    if len(exchanges) > 1 or len(intervals) > 1 or len(symbols) > 1:
+    if len(exchanges) > 1 or len(intervals) > 1 or len(symbols) > 1 or (scan_requested and symbols):
         raise ValueError("Too many signal arguments")
-    raw_symbol = symbols[0] if symbols else "BTCUSDT"
-    symbol = normalize_symbol(raw_symbol)
-    if not symbol:
+    symbol = normalize_symbol(symbols[0]) if symbols else None
+    if symbols and not symbol:
         raise ValueError("Invalid trading pair")
     selected_exchanges = exchanges or ["bitget", "mexc"]
     selected_intervals = tuple(intervals) if intervals else market_intelligence.TIMEFRAME_ORDER
@@ -428,6 +479,107 @@ def send_message(chat_id: str | int, text: str, reply_markup: str | None = None)
     api_call("sendMessage", data)
 
 
+def send_long_message(chat_id: str | int, text: str, limit: int = 3800) -> None:
+    """Send long reports as line-preserving chunks below Telegram's text limit."""
+    lines = text.splitlines() or [text]
+    chunks: list[str] = []
+    current = ""
+    for line in lines:
+        while len(line) > limit:
+            if current:
+                chunks.append(current)
+                current = ""
+            chunks.append(line[:limit])
+            line = line[limit:]
+        candidate = f"{current}\n{line}" if current else line
+        if len(candidate) > limit:
+            chunks.append(current)
+            current = line
+        else:
+            current = candidate
+    if current:
+        chunks.append(current)
+    for chunk in chunks:
+        send_message(chat_id, chunk)
+
+
+def _run_market_scan(
+    chat_id: str | int,
+    language: str,
+    exchanges: list[str],
+    intervals: tuple[str, ...],
+    scan_key: str,
+) -> None:
+    phrases = SCAN_COMMAND_TEXT.get(language, SCAN_COMMAND_TEXT["tr"])
+    try:
+        for exchange in exchanges:
+            try:
+                result = market_intelligence.scan_market(exchange, intervals=intervals)
+                report = market_intelligence.render_market_scan(result, language)
+            except market_intelligence.MarketRateLimited:
+                report = phrases["rate_limited"].format(exchange=exchange.upper())
+            except (
+                MarketDataUnavailable,
+                urllib.error.URLError,
+                TimeoutError,
+                ConnectionError,
+                ValueError,
+                OSError,
+            ):
+                report = phrases["unavailable"].format(exchange=exchange.upper())
+            send_long_message(chat_id, report)
+    except (TelegramAPIError, ConnectionError) as exc:
+        print(f"Market-scan result delivery failed ({type(exc).__name__}).", file=sys.stderr, flush=True)
+    finally:
+        with _ACTIVE_MARKET_SCANS_LOCK:
+            _ACTIVE_MARKET_SCANS.discard(scan_key)
+
+
+def start_market_scan(
+    chat_id: str | int,
+    language: str,
+    exchanges: list[str],
+    intervals: tuple[str, ...],
+) -> bool:
+    """Acknowledge and launch one nonblocking market scan per chat."""
+    scan_key = _chat_key(chat_id)
+    phrases = SCAN_COMMAND_TEXT.get(language, SCAN_COMMAND_TEXT["tr"])
+    with _ACTIVE_MARKET_SCANS_LOCK:
+        already_running = scan_key in _ACTIVE_MARKET_SCANS
+        another_running = bool(_ACTIVE_MARKET_SCANS) and not already_running
+        if not already_running and not another_running:
+            _ACTIVE_MARKET_SCANS.add(scan_key)
+    if already_running:
+        send_message(chat_id, phrases["running"])
+        return False
+    if another_running:
+        send_message(chat_id, phrases["busy"])
+        return False
+
+    exchange_names = ", ".join("Bitget" if item == "bitget" else "MEXC" for item in exchanges)
+    try:
+        send_message(
+            chat_id,
+            phrases["started"].format(
+                exchanges=exchange_names,
+                intervals="/".join(intervals),
+                interval_count=len(intervals),
+            ),
+        )
+        thread = threading.Thread(
+            target=_run_market_scan,
+            args=(chat_id, language, exchanges, intervals, scan_key),
+            name="market-scan",
+            daemon=True,
+        )
+        thread.start()
+    except Exception:
+        with _ACTIVE_MARKET_SCANS_LOCK:
+            _ACTIVE_MARKET_SCANS.discard(scan_key)
+        raise
+    return True
+
+
 def _command_and_args(text: str) -> tuple[str, list[str]]:
     parts = text.strip().split()
     if not parts:
@@ -550,6 +702,10 @@ def process_update(update: dict[str, Any]) -> None:
             send_message(chat_id, phrases["signal_usage"])
             return
 
+        if symbol is None:
+            start_market_scan(chat_id, language, exchanges, intervals)
+            return
+
         signals: dict[str, dict[str, market_intelligence.MarketSignal | None]] = {
             exchange: {} for exchange in exchanges
         }
@@ -626,7 +782,7 @@ def main() -> int:
             {"command": "language", "description": "Yanıt dilini seç"},
             {"command": "price", "description": "Bitget Spot fiyatını göster"},
             {"command": "market", "description": "BTC, ETH ve SOL piyasa özeti"},
-            {"command": "signal", "description": "Bitget/MEXC 1h/4h/1d/1w Spot görünümü"},
+            {"command": "signal", "description": "Bitget/MEXC Spot piyasa taraması"},
             {"command": "airdrops", "description": "90 günlük airdrop haberleri"},
             {"command": "status", "description": "Bot ve özellik durumu"},
             {"command": "profit", "description": "Kâr verisi durumu"},
@@ -637,6 +793,17 @@ def main() -> int:
             api_call("setMyCommands", {"commands": json.dumps(commands, ensure_ascii=False)})
         except (TelegramAPIError, ConnectionError):
             print("Could not update the Telegram command menu; message listening will continue.", flush=True)
+
+        if AUTO_SCAN_CHAT_ID:
+            try:
+                start_market_scan(
+                    AUTO_SCAN_CHAT_ID,
+                    get_language(AUTO_SCAN_CHAT_ID),
+                    ["bitget", "mexc"],
+                    market_intelligence.TIMEFRAME_ORDER,
+                )
+            except (TelegramAPIError, ConnectionError):
+                print("Automatic market scan could not be announced; listener will continue.", file=sys.stderr, flush=True)
 
         print(f"Listening for Telegram messages as @{bot_username}.", flush=True)
         offset: int | None = None

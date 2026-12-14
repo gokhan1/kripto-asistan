@@ -37,5 +37,6 @@ jobs:
       - name: Listen and reply to Telegram messages
         env:
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          KRIPTO_ASISTANI_TELEGRAM_CHAT_ID: ${{ secrets.KRIPTO_ASISTANI_TELEGRAM_CHAT_ID }}
           BOT_STATE_PATH: ${{ runner.temp }}/telegram-language-state.sqlite3
         run: python backend/app/telegram_bot.py

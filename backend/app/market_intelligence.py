@@ -5,9 +5,11 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from email.utils import parsedate_to_datetime
 from html.parser import HTMLParser
+from concurrent.futures import ThreadPoolExecutor, as_completed
 import json
 import math
 import re
+import threading
 import time
 import urllib.error
 import urllib.parse
@@ -16,6 +18,8 @@ import xml.etree.ElementTree as ET
 
 BITGET_CANDLES_URL = "https://api.bitget.com/api/v2/spot/market/candles"
 MEXC_CANDLES_URL = "https://api.mexc.com/api/v3/klines"
+BITGET_TICKERS_URL = "https://api.bitget.com/api/v2/spot/market/tickers"
+MEXC_TICKERS_URL = "https://api.mexc.com/api/v3/ticker/24hr"
 TIMEFRAME_SPECS = {
     "1h": {"duration_ms": 60 * 60 * 1000, "bitget": "1h", "mexc": "60m"},
     "4h": {"duration_ms": 4 * 60 * 60 * 1000, "bitget": "4h", "mexc": "4h"},
@@ -26,6 +30,8 @@ CANDLE_INTERVAL = "1h"
 CANDLE_MS = TIMEFRAME_SPECS[CANDLE_INTERVAL]["duration_ms"]
 CANDLE_LIMIT = 120
 TIMEFRAME_ORDER = tuple(TIMEFRAME_SPECS)
+SCAN_WORKERS = 4
+SCAN_REQUEST_INTERVAL_SECONDS = 0.12
 MAX_RSS_AGE = timedelta(hours=72)
 MAX_ARTICLE_AGE = timedelta(days=90)
 MAX_RSS_BYTES = 1_500_000
@@ -53,6 +59,10 @@ RSS_SOURCES = (
 
 class MarketDataUnavailable(ValueError):
     """Raised when candles are missing, malformed, stale, or too sparse."""
+
+
+class MarketRateLimited(MarketDataUnavailable):
+    """Raised when a public exchange API asks the scanner to stop requests."""
 
 
 class NewsUnavailable(ValueError):
@@ -353,6 +363,93 @@ SIGNAL_GROUP_TEXT = {
     },
 }
 
+SIGNAL_SCAN_TEXT = {
+    "tr": {
+        "title": "{exchange} Spot piyasa taraması",
+        "coverage": "İncelenen aktif USDT paritesi: {attempted}/{universe} · Aralıklar: {intervals} · Kısmi veri arızası: {failures}",
+        "bull": "Yükseliş yönlü en uyumlu adaylar:",
+        "bear": "Düşüş izleme adayları (Spot short talimatı değildir):",
+        "empty": "Bu taramada yeterli yön puanına ulaşan aday bulunamadı.",
+        "entry": "Alış referansı ({interval}): {price} · Stop-loss senaryosu: {stop}",
+        "bear_entry": "Referans fiyat ({interval}): {price} · Yukarı yön geçersizleşme: {stop}",
+        "targets": "1R–5R satış senaryoları:",
+        "down_targets": "Aşağı izleme seviyeleri (Spot emir talimatı değildir):",
+        "turnover": "24s hacim",
+        "limited": "Borsa hız sınırı nedeniyle tarama erken durdu; bu sonuç kısmi.",
+        "warning": "Sıralama teknik uyum ve hacme dayanır, başarı olasılığı değildir. Yalnızca Spot senaryo; bot emir göndermez.",
+    },
+    "en": {
+        "title": "{exchange} Spot market scan",
+        "coverage": "Active USDT pairs analyzed: {attempted}/{universe} · Periods: {intervals} · Candle-data failures: {failures}",
+        "bull": "Most aligned bullish candidates:",
+        "bear": "Bearish watch list (not Spot short instructions):",
+        "empty": "No candidate reached the directional threshold in this scan.",
+        "entry": "Reference buy ({interval}): {price} · Stop-loss scenario: {stop}",
+        "bear_entry": "Reference price ({interval}): {price} · Upside invalidation: {stop}",
+        "targets": "1R–5R sell scenarios:",
+        "down_targets": "Downside watch levels (not Spot order instructions):",
+        "turnover": "24h turnover",
+        "limited": "The scan stopped early due to an exchange rate limit; results are partial.",
+        "warning": "Ranked by indicator alignment and turnover, not success probability. Spot scenarios only; no orders are placed.",
+    },
+    "es": {
+        "title": "Escaneo del mercado Spot de {exchange}",
+        "coverage": "Pares USDT activos analizados: {attempted}/{universe} · Periodos: {intervals} · Fallos de velas: {failures}",
+        "bull": "Candidatos alcistas mejor alineados:",
+        "bear": "Seguimiento bajista (no son instrucciones de corto Spot):",
+        "empty": "Ningún candidato alcanzó el umbral direccional.",
+        "entry": "Compra de referencia ({interval}): {price} · Stop-loss: {stop}",
+        "bear_entry": "Precio de referencia ({interval}): {price} · Invalidación alcista: {stop}",
+        "targets": "Escenarios de venta 1R–5R:",
+        "down_targets": "Niveles bajistas (no son órdenes Spot):",
+        "turnover": "Volumen 24 h",
+        "limited": "El escaneo se detuvo por límite de la API; resultados parciales.",
+        "warning": "Ordenado por alineación técnica y volumen, no por probabilidad de éxito. Solo escenarios Spot; no se envían órdenes.",
+    },
+    "de": {
+        "title": "{exchange} Spot-Marktscan",
+        "coverage": "Analysierte aktive USDT-Paare: {attempted}/{universe} · Zeiträume: {intervals} · Kerzenfehler: {failures}",
+        "bull": "Am besten ausgerichtete Aufwärtskandidaten:",
+        "bear": "Abwärts-Beobachtung (keine Spot-Short-Anweisung):",
+        "empty": "Kein Kandidat erreichte die Richtungsschwelle.",
+        "entry": "Referenzkauf ({interval}): {price} · Stop-Loss-Szenario: {stop}",
+        "bear_entry": "Referenzpreis ({interval}): {price} · Aufwärts-Invalidierung: {stop}",
+        "targets": "Verkaufsszenarien 1R–5R:",
+        "down_targets": "Abwärts-Beobachtungsniveaus (keine Spot-Orders):",
+        "turnover": "24-Std.-Umsatz",
+        "limited": "Scan wegen API-Ratenlimit vorzeitig beendet; Ergebnisse sind unvollständig.",
+        "warning": "Sortiert nach Indikator-Ausrichtung und Umsatz, nicht nach Erfolgswahrscheinlichkeit. Nur Spot-Szenarien; keine Orders.",
+    },
+    "ru": {
+        "title": "Сканирование рынка Spot: {exchange}",
+        "coverage": "Проверено активных пар USDT: {attempted}/{universe} · Периоды: {intervals} · Ошибки свечей: {failures}",
+        "bull": "Лучшие согласованные восходящие кандидаты:",
+        "bear": "Наблюдение за снижением (не инструкция для Spot-шорта):",
+        "empty": "Ни один кандидат не достиг порога направленного сигнала.",
+        "entry": "Ориентир покупки ({interval}): {price} · Сценарий стоп-лосса: {stop}",
+        "bear_entry": "Ориентир цены ({interval}): {price} · Отмена восходящего сценария: {stop}",
+        "targets": "Сценарии продажи 1R–5R:",
+        "down_targets": "Уровни наблюдения вниз (не Spot-ордера):",
+        "turnover": "Оборот за 24 ч",
+        "limited": "Сканирование остановлено из-за лимита API; результаты частичные.",
+        "warning": "Ранжирование по согласованности индикаторов и обороту, не по вероятности успеха. Только Spot-сценарии; ордера не отправляются.",
+    },
+    "ar": {
+        "title": "مسح سوق Spot لدى {exchange}",
+        "coverage": "أزواج USDT النشطة المفحوصة: {attempted}/{universe} · الأطر: {intervals} · أخطاء الشموع: {failures}",
+        "bull": "أفضل فرص التوافق الصعودي:",
+        "bear": "مراقبة الهبوط (ليست تعليمات بيع قصير في Spot):",
+        "empty": "لم يصل أي مرشح إلى عتبة الاتجاه.",
+        "entry": "سعر شراء مرجعي ({interval}): {price} · سيناريو وقف الخسارة: {stop}",
+        "bear_entry": "سعر مرجعي ({interval}): {price} · إبطال السيناريو الصاعد: {stop}",
+        "targets": "سيناريوهات بيع 1R–5R:",
+        "down_targets": "مستويات مراقبة هبوطية (ليست أوامر Spot):",
+        "turnover": "حجم التداول خلال 24 ساعة",
+        "limited": "توقف المسح مبكراً بسبب حد API؛ النتائج جزئية.",
+        "warning": "الترتيب حسب توافق المؤشرات والحجم لا احتمال النجاح. سيناريوهات Spot فقط؛ لا تُرسل أوامر.",
+    },
+}
+
 
 _AIRDROP_KEYWORDS = re.compile(
     r"\b(?:airdrop(?:s|ped|ing)?|token claim|claim (?:your )?tokens|"
@@ -489,6 +586,10 @@ def fetch_market_candles(
     try:
         with urllib.request.urlopen(request, timeout=12) as response:
             body = response.read(500_000)
+    except urllib.error.HTTPError as exc:
+        if exc.code in (418, 429):
+            raise MarketRateLimited(f"{exchange} requested a scan pause (HTTP {exc.code})") from None
+        raise MarketDataUnavailable(f"{exchange} candle request failed (HTTP {exc.code})") from None
     except (urllib.error.URLError, TimeoutError, OSError) as exc:
         raise MarketDataUnavailable(f"{exchange} candle request failed") from exc
 
@@ -512,6 +613,195 @@ def fetch_market_candles(
 def fetch_bitget_candles(symbol: str, limit: int = CANDLE_LIMIT) -> list[list]:
     """Backward-compatible wrapper for the Bitget-only market-data command."""
     return fetch_market_candles("bitget", symbol, limit)
+
+
+_SCAN_EXCLUDED_BASES = {
+    "USDT", "USDC", "DAI", "USDE", "USDS", "FDUSD", "TUSD", "PYUSD",
+    "USDD", "EURI", "USDY", "SUSDE", "BUSD", "USDP", "FRAX", "GUSD",
+    "USTC", "EURT", "XAUT", "PAXG", "GOLD", "SILVER", "XAG", "OIL",
+    "WTI", "BRENT", "SPX", "NDX", "VIX", "DJI", "DXY",
+}
+_SCAN_LEVERAGED_SUFFIXES = ("3L", "3S", "5L", "5S", "UP", "DOWN", "BULL", "BEAR")
+
+
+def fetch_market_tickers(exchange: str) -> list[dict]:
+    """Fetch the public all-pairs Spot ticker snapshot for one venue."""
+    exchange = exchange.lower()
+    if exchange == "bitget":
+        url = BITGET_TICKERS_URL
+    elif exchange == "mexc":
+        url = MEXC_TICKERS_URL
+    else:
+        raise MarketDataUnavailable("Unsupported exchange")
+
+    request = urllib.request.Request(
+        url, headers={"Accept": "application/json", "User-Agent": USER_AGENT}
+    )
+    try:
+        with urllib.request.urlopen(request, timeout=15) as response:
+            body = response.read(4_000_000)
+    except urllib.error.HTTPError as exc:
+        if exc.code in (418, 429):
+            raise MarketRateLimited(f"{exchange} requested a scan pause (HTTP {exc.code})") from None
+        raise MarketDataUnavailable(f"{exchange} ticker request failed (HTTP {exc.code})") from None
+    except (urllib.error.URLError, TimeoutError, OSError) as exc:
+        raise MarketDataUnavailable(f"{exchange} ticker request failed") from exc
+
+    try:
+        payload = json.loads(body.decode("utf-8"))
+    except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+        raise MarketDataUnavailable(f"{exchange} returned invalid ticker data") from exc
+
+    if exchange == "bitget":
+        if not isinstance(payload, dict) or str(payload.get("code")) != "00000":
+            raise MarketDataUnavailable("Bitget returned no ticker data")
+        rows = payload.get("data") or []
+    else:
+        rows = payload
+    if not isinstance(rows, list):
+        raise MarketDataUnavailable(f"{exchange} returned no ticker list")
+    return [row for row in rows if isinstance(row, dict)]
+
+
+def _ticker_turnover(exchange: str, ticker: dict) -> tuple[float, float] | None:
+    """Return (last price, approximate USDT turnover) from a venue ticker."""
+    try:
+        last = float(ticker.get("lastPr") if exchange == "bitget" else ticker.get("lastPrice"))
+        quote_volume = ticker.get("usdtVolume") if exchange == "bitget" else ticker.get("quoteVolume")
+        turnover = float(quote_volume or 0)
+        if turnover <= 0:
+            base_volume = float(ticker.get("baseVolume" if exchange == "bitget" else "volume") or 0)
+            turnover = base_volume * last
+    except (TypeError, ValueError, OverflowError):
+        return None
+    if not all(math.isfinite(value) for value in (last, turnover)) or last <= 0 or turnover <= 0:
+        return None
+    return last, turnover
+
+
+def build_scan_universe(
+    exchange: str, tickers: list[dict], max_symbols: int | None = None
+) -> list[dict[str, float | str]]:
+    """Build the liquid, active USDT Spot universe from the venue's live tickers."""
+    exchange = exchange.lower()
+    universe: dict[str, dict[str, float | str]] = {}
+    for ticker in tickers:
+        symbol = str(ticker.get("symbol", "")).upper()
+        if not re.fullmatch(r"[A-Z0-9]{1,30}USDT", symbol):
+            continue
+        base = symbol[:-4]
+        if base in _SCAN_EXCLUDED_BASES or base.endswith(_SCAN_LEVERAGED_SUFFIXES):
+            continue
+        market = _ticker_turnover(exchange, ticker)
+        if market is None:
+            continue
+        last, turnover = market
+        universe[symbol] = {"symbol": symbol, "last": last, "turnover": turnover}
+
+    ordered = sorted(universe.values(), key=lambda item: (-float(item["turnover"]), str(item["symbol"])))
+    return ordered[:max_symbols] if max_symbols is not None else ordered
+
+
+class _ScanRateGate:
+    """Space public candle requests to stay well below documented API limits."""
+
+    def __init__(self, interval_seconds: float):
+        self.interval_seconds = max(0.0, interval_seconds)
+        self._next_request = 0.0
+        self._lock = threading.Lock()
+
+    def wait(self) -> None:
+        with self._lock:
+            now = time.monotonic()
+            delay = self._next_request - now
+            if delay > 0:
+                time.sleep(delay)
+            self._next_request = max(self._next_request, time.monotonic()) + self.interval_seconds
+
+
+def scan_market(
+    exchange: str,
+    intervals: tuple[str, ...] | list[str] = TIMEFRAME_ORDER,
+    max_symbols: int | None = None,
+    workers: int = SCAN_WORKERS,
+    request_interval_seconds: float = SCAN_REQUEST_INTERVAL_SECONDS,
+) -> dict:
+    """Analyze every eligible USDT Spot pair (or a test/caller-specified cap)."""
+    exchange = exchange.lower()
+    intervals = tuple(interval.lower() for interval in intervals)
+    if exchange not in {"bitget", "mexc"} or not intervals or any(
+        interval not in TIMEFRAME_SPECS for interval in intervals
+    ):
+        raise MarketDataUnavailable("Unsupported scan request")
+
+    tickers = fetch_market_tickers(exchange)
+    universe = build_scan_universe(exchange, tickers)
+    universe_count = len(universe)
+    selected = universe[:max_symbols] if max_symbols is not None else universe
+    if not selected:
+        raise MarketDataUnavailable(f"{exchange} has no eligible USDT Spot pairs")
+
+    stop_event = threading.Event()
+    gate = _ScanRateGate(request_interval_seconds)
+
+    def scan_pair(item: dict[str, float | str]):
+        symbol = str(item["symbol"])
+        values: dict[str, MarketSignal | None] = {}
+        requests = 0
+        failures = 0
+        for interval in intervals:
+            if stop_event.is_set():
+                values[interval] = None
+                continue
+            gate.wait()
+            if stop_event.is_set():
+                values[interval] = None
+                continue
+            requests += 1
+            try:
+                rows = fetch_market_candles(exchange, symbol, interval=interval)
+                values[interval] = analyze_candles(
+                    rows, symbol, exchange=exchange, interval=interval
+                )
+            except MarketRateLimited:
+                stop_event.set()
+                values[interval] = None
+                failures += 1
+            except (MarketDataUnavailable, ValueError, OSError, TimeoutError, ConnectionError):
+                values[interval] = None
+                failures += 1
+        return symbol, values, requests, failures
+
+    signals: dict[str, dict[str, MarketSignal | None]] = {}
+    attempted_symbols = 0
+    failed_periods = 0
+    max_workers = max(1, min(int(workers), len(selected)))
+    with ThreadPoolExecutor(max_workers=max_workers) as pool:
+        futures = {pool.submit(scan_pair, item): item for item in selected}
+        for future in as_completed(futures):
+            try:
+                symbol, values, requests, failures = future.result()
+            except Exception:
+                symbol = str(futures[future]["symbol"])
+                signals[symbol] = {interval: None for interval in intervals}
+                attempted_symbols += 1
+                failed_periods += len(intervals)
+                continue
+            signals[symbol] = values
+            attempted_symbols += bool(requests)
+            failed_periods += failures
+
+    return {
+        "exchange": exchange,
+        "universe_count": universe_count,
+        "selected_count": len(selected),
+        "attempted_symbols": attempted_symbols,
+        "failed_periods": failed_periods,
+        "rate_limited": stop_event.is_set(),
+        "intervals": intervals,
+        "signals": signals,
+        "turnover": {str(item["symbol"]): float(item["turnover"]) for item in selected},
+    }
 
 
 def _sign(value: float) -> int:
@@ -819,6 +1109,98 @@ def render_signal_group(
 
     lines.extend(("──────────", phrases["warning"]))
     return "\n".join(lines)
+
+
+def render_market_scan(scan: dict, language: str, max_each_direction: int = 10) -> str:
+    """Render the strongest multi-timeframe Spot candidates from an exchange scan."""
+    language = language if language in SIGNAL_SCAN_TEXT else "tr"
+    phrases = SIGNAL_SCAN_TEXT[language]
+    categories = SIGNAL_CARD_TEXT[language]["categories"]
+    exchange = "MEXC" if scan.get("exchange") == "mexc" else "Bitget"
+    intervals = tuple(scan.get("intervals") or TIMEFRAME_ORDER)
+    signals = scan.get("signals") or {}
+    turnover = scan.get("turnover") or {}
+    attempted = int(scan.get("attempted_symbols", 0))
+    universe = int(scan.get("universe_count", 0))
+    failures = int(scan.get("failed_periods", 0))
+    interval_text = "/".join(intervals)
+
+    def side_candidates(direction: str) -> list[tuple[tuple, str, dict, MarketSignal]]:
+        sign = 1 if direction == "bull" else -1
+        results = []
+        for symbol, per_interval in signals.items():
+            available = [per_interval.get(interval) for interval in intervals]
+            directional = [
+                signal for signal in available
+                if signal is not None
+                and signal.label.endswith("_bull" if sign > 0 else "_bear")
+            ]
+            if not directional:
+                continue
+            opposing = sum(
+                1 for signal in available
+                if signal is not None
+                and signal.label.endswith("_bear" if sign > 0 else "_bull")
+            )
+            anchor = max(directional, key=lambda signal: sign * signal.score)
+            total_alignment = sum(sign * signal.score for signal in available if signal is not None)
+            rank = (
+                len(directional) - opposing,
+                len(directional),
+                total_alignment,
+                float(turnover.get(symbol, 0.0)),
+            )
+            results.append((rank, symbol, per_interval, anchor))
+        return sorted(results, key=lambda item: item[0], reverse=True)[:max_each_direction]
+
+    bullish = side_candidates("bull")
+    bearish = side_candidates("bear")
+    lines = [
+        phrases["title"].format(exchange=exchange),
+        phrases["coverage"].format(
+            attempted=attempted,
+            universe=universe,
+            intervals=interval_text,
+            failures=failures,
+        ),
+    ]
+    if scan.get("rate_limited"):
+        lines.append(phrases["limited"])
+
+    def append_candidates(heading: str, items: list[tuple[tuple, str, dict, MarketSignal]], direction: str) -> None:
+        if not items:
+            return
+        lines.extend(("──────────", heading))
+        for _rank, symbol, per_interval, anchor in items:
+            alignment = " · ".join(
+                f"{interval} {categories.get(per_interval[interval].label, categories['neutral'])}"
+                if per_interval.get(interval) is not None else f"{interval} —"
+                for interval in intervals
+            )
+            volume = _format_number(float(turnover.get(symbol, 0.0)), language, 0)
+            stop = _format_number(anchor.stop_loss, language)
+            lines.append(
+                f"• {symbol} | {categories.get(anchor.label, categories['neutral'])} "
+                f"({anchor.score:+d}) | " + alignment
+            )
+            lines.append(
+                f"  {phrases['turnover']}: {volume} USDT · "
+                f"{(phrases['entry'] if direction == 'bull' else phrases['bear_entry']).format(interval=anchor.interval, price=_format_number(anchor.close, language), stop=stop)}"
+            )
+            levels = " · ".join(
+                f"{index}R: {_format_number(target, language)}"
+                for index, target in enumerate(anchor.targets, start=1)
+            )
+            lines.append(
+                f"  {phrases['targets'] if direction == 'bull' else phrases['down_targets']} {levels}"
+            )
+
+    append_candidates(phrases["bull"], bullish, "bull")
+    append_candidates(phrases["bear"], bearish, "bear")
+    if not bullish and not bearish:
+        lines.append(phrases["empty"])
+    lines.extend(("──────────", phrases["warning"]))
+    return "\n".join(line for line in lines if line)
 
 
 def _parse_pubdate(value: str) -> datetime | None:

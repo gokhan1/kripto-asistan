@@ -325,6 +325,165 @@ def test_fetch_market_candles_fails_closed_on_bad_payload_and_exchange(monkeypat
         mi.fetch_market_candles("mexc", "BTCUSDT")
 
 
+@pytest.mark.parametrize(
+    ("exchange", "payload", "expected_url"),
+    [
+        ("bitget", {"code": "00000", "data": [{"symbol": "BTCUSDT"}]}, mi.BITGET_TICKERS_URL),
+        ("mexc", [{"symbol": "BTCUSDT"}], mi.MEXC_TICKERS_URL),
+    ],
+)
+def test_fetch_market_tickers_uses_all_symbols_endpoint(monkeypatch, exchange, payload, expected_url):
+    captured = {}
+
+    def fake_urlopen(request, timeout):
+        captured["url"] = request.full_url
+        captured["timeout"] = timeout
+        return FakeResponse(json.dumps(payload).encode())
+
+    monkeypatch.setattr(mi.urllib.request, "urlopen", fake_urlopen)
+    expected = payload["data"] if exchange == "bitget" else payload
+    assert mi.fetch_market_tickers(exchange) == expected
+    assert captured == {"url": expected_url, "timeout": 15}
+
+
+@pytest.mark.parametrize("exchange", ("bitget", "mexc"))
+def test_fetch_market_tickers_raises_stop_signal_on_http_429(monkeypatch, exchange):
+    def limited(*_args, **_kwargs):
+        raise mi.urllib.error.HTTPError("https://exchange.invalid", 429, "limited", {}, None)
+
+    monkeypatch.setattr(mi.urllib.request, "urlopen", limited)
+    with pytest.raises(mi.MarketRateLimited):
+        mi.fetch_market_tickers(exchange)
+
+
+@pytest.mark.parametrize(
+    ("exchange", "tickers", "expected"),
+    [
+        (
+            "bitget",
+            [
+                {"symbol": "BTCUSDT", "lastPr": "100", "usdtVolume": "100"},
+                {"symbol": "ETHUSDT", "lastPr": "10", "usdtVolume": "200"},
+                {"symbol": "USDCUSDT", "lastPr": "1", "usdtVolume": "900"},
+                {"symbol": "BTC3LUSDT", "lastPr": "1", "usdtVolume": "800"},
+                {"symbol": "ZEROUSDT", "lastPr": "1", "usdtVolume": "0"},
+                {"symbol": "BTCBTC", "lastPr": "100", "usdtVolume": "700"},
+            ],
+            ["ETHUSDT", "BTCUSDT"],
+        ),
+        (
+            "mexc",
+            [
+                {"symbol": "BTCUSDT", "lastPrice": "100", "quoteVolume": "0", "volume": "2"},
+                {"symbol": "ETHUSDT", "lastPrice": "10", "quoteVolume": "200", "volume": "1"},
+                {"symbol": "USDCUSDT", "lastPrice": "1", "quoteVolume": "900", "volume": "900"},
+                {"symbol": "ETHUPUSDT", "lastPrice": "1", "quoteVolume": "800", "volume": "800"},
+                {"symbol": "ZEROUSDT", "lastPrice": "1", "quoteVolume": "0", "volume": "0"},
+            ],
+            ["BTCUSDT", "ETHUSDT"],
+        ),
+    ],
+)
+def test_build_scan_universe_filters_non_market_rows_and_orders_by_turnover(exchange, tickers, expected):
+    universe = mi.build_scan_universe(exchange, tickers)
+    assert [item["symbol"] for item in universe] == expected
+
+
+def _scan_test_signal(exchange, symbol, interval, label="strong_bull", score=4):
+    close = 100.0
+    direction = 1 if label.endswith("bull") else -1
+    stop = close - 2 if direction > 0 else close + 2
+    targets = tuple(close + direction * step * 2 for step in range(1, 6))
+    return mi.MarketSignal(
+        exchange, symbol, label, score, close, 99, 98, 60, 1, 0.5, 2,
+        stop, targets, BASE_MS, interval,
+    )
+
+
+def test_scan_market_fetches_all_four_intervals_for_every_eligible_symbol(monkeypatch):
+    monkeypatch.setattr(
+        mi,
+        "fetch_market_tickers",
+        lambda _exchange: [
+            {"symbol": "BTCUSDT", "lastPr": "100", "usdtVolume": "200"},
+            {"symbol": "ETHUSDT", "lastPr": "10", "usdtVolume": "100"},
+        ],
+    )
+    calls = []
+
+    def fake_candles(exchange, symbol, interval):
+        calls.append((exchange, symbol, interval))
+        return []
+
+    monkeypatch.setattr(mi, "fetch_market_candles", fake_candles)
+    monkeypatch.setattr(
+        mi, "analyze_candles",
+        lambda _rows, symbol, exchange, interval: _scan_test_signal(exchange, symbol, interval),
+    )
+    result = mi.scan_market("bitget", workers=1, request_interval_seconds=0)
+
+    assert result["universe_count"] == result["selected_count"] == 2
+    assert result["attempted_symbols"] == 2
+    assert result["intervals"] == mi.TIMEFRAME_ORDER
+    assert sorted(calls) == sorted(
+        ("bitget", symbol, interval)
+        for symbol in ("BTCUSDT", "ETHUSDT")
+        for interval in mi.TIMEFRAME_ORDER
+    )
+    assert not result["rate_limited"]
+
+
+def test_scan_market_stops_issuing_requests_after_rate_limit(monkeypatch):
+    monkeypatch.setattr(
+        mi, "fetch_market_tickers",
+        lambda _exchange: [
+            {"symbol": "BTCUSDT", "lastPr": "100", "usdtVolume": "200"},
+            {"symbol": "ETHUSDT", "lastPr": "10", "usdtVolume": "100"},
+        ],
+    )
+    calls = []
+
+    def rate_limited(exchange, symbol, interval):
+        calls.append((exchange, symbol, interval))
+        raise mi.MarketRateLimited("429")
+
+    monkeypatch.setattr(mi, "fetch_market_candles", rate_limited)
+    result = mi.scan_market("bitget", workers=1, request_interval_seconds=0)
+    assert len(calls) == 1
+    assert result["rate_limited"] is True
+    assert result["attempted_symbols"] == 1
+    assert result["failed_periods"] == 1
+
+
+def test_render_market_scan_shows_ranked_spot_candidates_all_levels_and_excludes_neutral():
+    signals = {
+        "BTCUSDT": {interval: _scan_test_signal("bitget", "BTCUSDT", interval) for interval in mi.TIMEFRAME_ORDER},
+        "ETHUSDT": {
+            "1h": _scan_test_signal("bitget", "ETHUSDT", "1h", "moderate_bear", -3),
+            "4h": _scan_test_signal("bitget", "ETHUSDT", "4h", "weak_bear", -2),
+            "1d": _scan_test_signal("bitget", "ETHUSDT", "1d", "neutral", 1),
+            "1w": None,
+        },
+        "ODDUSDT": {interval: _scan_test_signal("bitget", "ODDUSDT", interval, "neutral", 1) for interval in mi.TIMEFRAME_ORDER},
+    }
+    rendered = mi.render_market_scan(
+        {
+            "exchange": "bitget", "universe_count": 3, "attempted_symbols": 3,
+            "failed_periods": 1, "intervals": mi.TIMEFRAME_ORDER, "signals": signals,
+            "turnover": {"BTCUSDT": 500, "ETHUSDT": 200, "ODDUSDT": 100},
+        },
+        "tr",
+    )
+    assert "Bitget Spot piyasa taraması" in rendered
+    assert "BTCUSDT" in rendered and "ETHUSDT" in rendered
+    assert "ODDUSDT" not in rendered
+    assert "Alış referansı (1h)" in rendered
+    assert "Stop-loss senaryosu" in rendered
+    assert all(f"{index}R:" in rendered for index in range(1, 6))
+    assert "Düşüş izleme adayları" in rendered
+    assert "Spot short talimatı değildir" in rendered
+
+
 def test_parse_airdrop_feed_filters_topic_host_and_tracking_parameters():
     now = datetime(2026, 12, 13, 11, 15, tzinfo=timezone.utc)
     source = next(item for item in mi.RSS_SOURCES if item["name"] == "Cointelegraph")
@@ -520,6 +679,9 @@ def test_telegram_signal_can_select_one_exchange_and_reject_invalid_parameters(m
 @pytest.mark.parametrize(
     ("args", "expected_exchanges", "expected_symbol", "expected_intervals"),
     [
+        ([], ["bitget", "mexc"], None, mi.TIMEFRAME_ORDER),
+        (["all"], ["bitget", "mexc"], None, mi.TIMEFRAME_ORDER),
+        (["mexc", "4H"], ["mexc"], None, ("4h",)),
         (["BTC"], ["bitget", "mexc"], "BTCUSDT", mi.TIMEFRAME_ORDER),
         (["mexc", "eth", "4H"], ["mexc"], "ETHUSDT", ("4h",)),
         (["1w", "BTC"], ["bitget", "mexc"], "BTCUSDT", ("1w",)),
@@ -544,6 +706,75 @@ def test_parse_signal_request_rejects_ambiguous_or_unsupported_options():
         telegram_bot.parse_signal_request(["2h"])
 
 
+def test_symbol_less_signal_requests_start_background_market_scan(monkeypatch):
+    started = []
+    messages = []
+    monkeypatch.setattr(telegram_bot, "get_language", lambda *_args: "tr")
+    monkeypatch.setattr(telegram_bot, "send_message", lambda _chat_id, text, *_args: messages.append(text))
+    monkeypatch.setattr(
+        telegram_bot,
+        "start_market_scan",
+        lambda chat_id, language, exchanges, intervals: started.append(
+            (chat_id, language, exchanges, intervals)
+        ),
+    )
+    monkeypatch.setattr(
+        telegram_bot,
+        "fetch_market_candles",
+        lambda *_args, **_kwargs: pytest.fail("full scan must not run on the polling thread"),
+    )
+
+    telegram_bot.process_update(
+        {"message": {"chat": {"id": 123}, "from": {"language_code": "tr"}, "text": "/signal"}}
+    )
+    telegram_bot.process_update(
+        {"message": {"chat": {"id": 123}, "text": "/signal all mexc 4h"}}
+    )
+
+    assert started == [
+        (123, "tr", ["bitget", "mexc"], mi.TIMEFRAME_ORDER),
+        (123, "tr", ["mexc"], ("4h",)),
+    ]
+    assert messages == []
+
+
+def test_start_market_scan_acknowledges_and_rejects_duplicate_chat_scan(monkeypatch):
+    messages = []
+    threads = []
+
+    class FakeThread:
+        def __init__(self, target, args, name, daemon):
+            self.target, self.args = target, args
+            threads.append((name, daemon))
+
+        def start(self):
+            pass
+
+    monkeypatch.setattr(telegram_bot, "TOKEN", "test-token")
+    monkeypatch.setattr(telegram_bot, "threading", type("ThreadModule", (), {"Thread": FakeThread}))
+    monkeypatch.setattr(telegram_bot, "send_message", lambda _chat_id, text, *_args: messages.append(text))
+    telegram_bot._ACTIVE_MARKET_SCANS.clear()
+
+    try:
+        assert telegram_bot.start_market_scan(987654, "en", ["bitget"], ("1h", "4h")) is True
+        assert telegram_bot.start_market_scan(987654, "en", ["bitget"], ("1h", "4h")) is False
+        assert telegram_bot.start_market_scan(987655, "en", ["mexc"], ("1d",)) is False
+        assert len(threads) == 1 and threads[0] == ("market-scan", True)
+        assert "Market scan started" in messages[0]
+        assert "already running" in messages[1]
+        assert "another chat" in messages[2]
+    finally:
+        telegram_bot._ACTIVE_MARKET_SCANS.clear()
+
+
+def test_send_long_message_chunks_without_exceeding_limit(monkeypatch):
+    messages = []
+    monkeypatch.setattr(telegram_bot, "send_message", lambda _chat_id, text: messages.append(text))
+    telegram_bot.send_long_message(123, "alpha\n" + "x" * 11 + "\nomega", limit=10)
+    assert messages == ["alpha", "xxxxxxxxxx", "x\nomega"]
+    assert all(len(message) <= 10 for message in messages)
+
+
 def test_telegram_airdrop_and_help_responses_include_new_scope(monkeypatch):
     messages = []
     monkeypatch.setattr(telegram_bot, "get_language", lambda *_args: "tr")
@@ -560,7 +791,8 @@ def test_telegram_airdrop_and_help_responses_include_new_scope(monkeypatch):
     telegram_bot.process_update(
         {"message": {"chat": {"id": 123}, "text": "/help"}}
     )
-    assert "/signal [bitget|mexc] [coin] [1h|4h|1d|1w]" in messages[-1]
+    assert "/signal [coin|all] [bitget|mexc] [1h|4h|1d|1w]" in messages[-1]
+    assert "/signal BTC ayrıntı verir" in messages[-1]
     assert "son 90 gün" in messages[-1]
 
 
